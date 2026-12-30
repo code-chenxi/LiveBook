@@ -1,0 +1,487 @@
+"use strict";
+/* 思维导图：纯前端，数据存 IndexedDB（livebook-mindmaps） */
+
+/* ---------- 纯逻辑（Node 可测） ---------- */
+const MindmapCore = (() => {
+  let seq = 0;
+  const uid = () => Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 7);
+  const createNode = (text) => ({ id: uid(), text: text || "新节点", collapsed: false, children: [] });
+
+  function find(root, id, parent = null, index = -1) {
+    if (root.id === id) return { node: root, parent, index };
+    for (let i = 0; i < root.children.length; i++) {
+      const hit = find(root.children[i], id, root, i);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const isDescendant = (node, id) => node.id === id || node.children.some((c) => isDescendant(c, id));
+  function count(node) { return 1 + node.children.reduce((n, c) => n + count(c), 0); }
+
+  function addChild(root, parentId, text) {
+    const hit = find(root, parentId);
+    if (!hit) return null;
+    const node = createNode(text);
+    hit.node.children.push(node);
+    hit.node.collapsed = false;
+    return node;
+  }
+  function addSibling(root, id, text) {
+    const hit = find(root, id);
+    if (!hit || !hit.parent) return null; // 根节点没有同级
+    const node = createNode(text);
+    hit.parent.children.splice(hit.index + 1, 0, node);
+    return node;
+  }
+  function remove(root, id) {
+    const hit = find(root, id);
+    if (!hit || !hit.parent) return false; // 根节点不可删
+    hit.parent.children.splice(hit.index, 1);
+    return true;
+  }
+  /* mode: child=成为子节点，before/after=同级排序插入 */
+  function move(root, id, targetId, mode) {
+    if (id === targetId) return false;
+    const src = find(root, id);
+    const dst = find(root, targetId);
+    if (!src || !dst || !src.parent) return false;
+    if (isDescendant(src.node, targetId)) return false;
+    if (mode !== "child" && !dst.parent) return false;
+    src.parent.children.splice(src.index, 1);
+    const dst2 = find(root, targetId); // 删除后下标可能变化，重新定位
+    if (mode === "child") {
+      dst2.node.children.push(src.node);
+      dst2.node.collapsed = false;
+    } else {
+      dst2.parent.children.splice(mode === "before" ? dst2.index : dst2.index + 1, 0, src.node);
+    }
+    return true;
+  }
+
+  const NODE_H = 38, SLOT = 54, COL = 236;
+  const nodeWidth = (text) => {
+    let w = 36;
+    for (const ch of String(text)) w += ch.charCodeAt(0) > 255 ? 15 : 8.5;
+    return Math.max(92, Math.min(220, w));
+  };
+  /* 左到右树形布局：返回 Map id -> {x,y,w,h,depth}，折叠子树不占位 */
+  function layout(root) {
+    const pos = new Map();
+    const visible = (n) => (n.collapsed ? [] : n.children);
+    function height(n) {
+      const kids = visible(n);
+      return kids.length ? kids.reduce((s, c) => s + height(c), 0) : SLOT;
+    }
+    function place(n, depth, top) {
+      const h = height(n);
+      pos.set(n.id, { x: depth * COL, y: top + h / 2 - NODE_H / 2, w: nodeWidth(n.text), h: NODE_H, depth });
+      let y = top;
+      for (const c of visible(n)) { place(c, depth + 1, y); y += height(c); }
+    }
+    place(root, 0, 0);
+    return pos;
+  }
+
+  /* 导入校验：结构合法才接受，缺 id / 重复 id 重新生成 */
+  function validateTree(raw) {
+    if (!raw || typeof raw !== "object" || typeof raw.text !== "string") return null;
+    const seen = new Set();
+    const walk = (n, depth) => {
+      if (!n || typeof n !== "object" || typeof n.text !== "string" || depth > 40) return null;
+      const kids = Array.isArray(n.children) ? n.children : [];
+      const children = [];
+      for (const c of kids) { const v = walk(c, depth + 1); if (!v) return null; children.push(v); }
+      let id = typeof n.id === "string" && n.id && !seen.has(n.id) ? n.id : uid();
+      seen.add(id);
+      return { id, text: n.text.slice(0, 500), collapsed: !!n.collapsed, children };
+    };
+    return walk(raw, 0);
+  }
+  const pruneVersions = (list, keep = 20) =>
+    [...list].sort((a, b) => b.createdAt - a.createdAt).slice(keep);
+
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, validateTree, pruneVersions };
+})();
+if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
+
+/* ---------- 浏览器端 ---------- */
+if (typeof document !== "undefined") (() => {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtDate = (t) => t ? new Date(t).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  const C = MindmapCore;
+
+  let dbp = null;
+  function db() {
+    if (!dbp) dbp = new Promise((res, rej) => {
+      const req = indexedDB.open("livebook-mindmaps", 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        d.createObjectStore("maps", { keyPath: "id" });
+        const v = d.createObjectStore("versions", { keyPath: "id" });
+        v.createIndex("mapId", "mapId");
+      };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    return dbp;
+  }
+  async function tx(store, mode, fn) {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode);
+      const out = fn(t.objectStore(store));
+      t.oncomplete = () => res(out && out._v);
+      t.onerror = () => rej(t.error);
+      if (out && out.onsuccess !== undefined) out.onsuccess = () => { out._v = out.result; };
+    });
+  }
+  const get = (s, k) => tx(s, "readonly", (o) => o.get(k));
+  const getAll = (s) => tx(s, "readonly", (o) => o.getAll());
+  const put = (s, v) => tx(s, "readwrite", (o) => o.put(v));
+  const del = (s, k) => tx(s, "readwrite", (o) => o.delete(k));
+  async function versionsOf(mapId) {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const req = d.transaction("versions").objectStore("versions").index("mapId").getAll(mapId);
+      req.onsuccess = () => res(req.result.sort((a, b) => b.createdAt - a.createdAt));
+      req.onerror = () => rej(req.error);
+    });
+  }
+  /* 书架的书（只读；书架库不存在时不创建，避免污染一期数据库） */
+  async function libraryBooks() {
+    try {
+      const names = (await indexedDB.databases()).map((d) => d.name);
+      if (!names.includes("livebook-library")) return [];
+      return await new Promise((res) => {
+        const req = indexedDB.open("livebook-library");
+        req.onsuccess = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains("books")) { d.close(); return res([]); }
+          const q = d.transaction("books").objectStore("books").getAll();
+          q.onsuccess = () => { d.close(); res(q.result); };
+          q.onerror = () => { d.close(); res([]); };
+        };
+        req.onerror = () => res([]);
+      });
+    } catch (_) { return []; }
+  }
+
+  /* ---------- 导图列表 ---------- */
+  async function renderList() {
+    const maps = (await getAll("maps")).sort((a, b) => b.updatedAt - a.updatedAt);
+    $("#map-empty").hidden = maps.length > 0;
+    $("#map-grid").innerHTML = maps.map((m) => `
+      <article class="map-card">
+        <a class="map-card-main" href="#/mindmap/${m.id}">
+          <span class="map-card-title">${esc(m.title)}</span>
+          <span class="map-card-meta">${C.count(m.root)} 个节点 · ${fmtDate(m.updatedAt)}${m.bookTitle ? ` · 《${esc(m.bookTitle)}》` : ""}</span>
+        </a>
+        <div class="map-card-actions">
+          <button type="button" class="mini" data-rename="${m.id}">重命名</button>
+          <button type="button" class="mini" data-export="${m.id}">导出</button>
+          <button type="button" class="mini" data-del-map="${m.id}">删除</button>
+        </div>
+      </article>`).join("");
+    const byId = (id) => maps.find((m) => m.id === id);
+    $("#map-grid").querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
+      const m = byId(b.dataset.rename);
+      const title = prompt("导图名称", m.title);
+      if (title && title.trim()) { m.title = title.trim(); m.updatedAt = Date.now(); await put("maps", m); renderList(); }
+    }));
+    $("#map-grid").querySelectorAll("[data-export]").forEach((b) => b.addEventListener("click", () => exportMap(byId(b.dataset.export))));
+    $("#map-grid").querySelectorAll("[data-del-map]").forEach((b) => b.addEventListener("click", async () => {
+      const m = byId(b.dataset.delMap);
+      if (!confirm(`删除导图「${m.title}」？历史版本会一起删掉。`)) return;
+      await del("maps", m.id);
+      for (const v of await versionsOf(m.id)) await del("versions", v.id);
+      renderList();
+    }));
+  }
+  function exportMap(m) {
+    const data = { app: "livebook-mindmap", version: 1, title: m.title, bookTitle: m.bookTitle || "", root: m.root, exportedAt: new Date().toISOString() };
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    a.download = `${m.title || "思维导图"}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  async function importMap(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      const root = C.validateTree(data.root || data);
+      if (!root) throw new Error("文件里没有合法的导图节点树");
+      const now = Date.now();
+      const m = { id: C.uid(), title: String(data.title || file.name.replace(/\.json$/i, "") || "导入的导图"),
+        bookId: "", bookTitle: String(data.bookTitle || ""), root, createdAt: now, updatedAt: now };
+      await put("maps", m);
+      location.hash = `#/mindmap/${m.id}`;
+    } catch (e) { alert("导入失败：" + e.message); }
+  }
+
+  /* ---------- 编辑器 ---------- */
+  let cur = null;      // 当前导图
+  let selected = null; // 选中节点 id
+  let view = { x: 60, y: 40, k: 1 };
+  let saveTimer = null, lastSnapshot = 0;
+
+  async function openMap(id) {
+    cur = await get("maps", id);
+    if (!cur) { $("#map-title").textContent = "这张导图不存在"; return; }
+    selected = cur.root.id;
+    $("#map-title").textContent = cur.title;
+    const books = await libraryBooks();
+    $("#map-book").innerHTML = `<option value="">不关联书籍</option>` +
+      books.map((b) => `<option value="${b.id}" ${b.id === cur.bookId ? "selected" : ""}>《${esc(b.title)}》</option>`).join("");
+    render();
+    fit();
+    renderVersions();
+  }
+  function scheduleSave(snapshot) {
+    clearTimeout(saveTimer);
+    $("#map-status").textContent = "保存中…";
+    saveTimer = setTimeout(async () => {
+      cur.updatedAt = Date.now();
+      await put("maps", cur);
+      $("#map-status").textContent = "已保存到本地";
+      if (snapshot && Date.now() - lastSnapshot > 60000) await snapshotNow();
+    }, 400);
+  }
+  async function snapshotNow(label) {
+    lastSnapshot = Date.now();
+    await put("versions", { id: C.uid(), mapId: cur.id, title: cur.title,
+      root: JSON.parse(JSON.stringify(cur.root)), createdAt: Date.now(), label: label || "" });
+    for (const v of C.pruneVersions(await versionsOf(cur.id), 20)) await del("versions", v.id);
+    renderVersions();
+  }
+  async function renderVersions() {
+    if (!cur) return;
+    const list = await versionsOf(cur.id);
+    $("#version-list").innerHTML = list.length ? list.map((v) => `
+      <div class="version-row">
+        <span>${fmtDate(v.createdAt)}${v.label ? ` · ${esc(v.label)}` : ""} · ${C.count(v.root)} 个节点</span>
+        <button type="button" class="mini" data-restore="${v.id}">恢复</button>
+      </div>`).join("") : "<p class='muted'>还没有历史版本，编辑后自动留快照，也可手动保存。</p>";
+    $("#version-list").querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
+      const v = list.find((x) => x.id === b.dataset.restore);
+      if (!confirm(`恢复到 ${fmtDate(v.createdAt)} 的版本？当前内容会先存为一个版本。`)) return;
+      await snapshotNow("恢复前");
+      cur.root = JSON.parse(JSON.stringify(v.root));
+      cur.title = v.title;
+      $("#map-title").textContent = cur.title;
+      selected = cur.root.id;
+      render(); fit(); scheduleSave(false);
+    }));
+  }
+
+  function render() {
+    if (!cur) return;
+    const pos = C.layout(cur.root);
+    const world = $("#map-world");
+    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    let edges = "", nodes = "";
+    const walk = (n) => {
+      const p = pos.get(n.id);
+      const kids = n.collapsed ? [] : n.children;
+      for (const c of kids) {
+        const q = pos.get(c.id);
+        const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, mx = (x1 + x2) / 2;
+        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}"/>`;
+        walk(c);
+      }
+      const root = n === cur.root;
+      nodes += `<div class="mm-node${root ? " root" : ""}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
+        style="left:${p.x}px;top:${p.y}px;width:${p.w}px" title="${esc(n.text)}">
+        <span class="mm-text">${esc(n.text)}</span>
+        ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? "展开" : "折叠"}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
+      </div>`;
+    };
+    walk(cur.root);
+    const maxX = Math.max(...[...pos.values()].map((p) => p.x + p.w)) + 80;
+    const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h)) + 80;
+    world.innerHTML = `<svg class="mm-edges" width="${maxX}" height="${maxY}">${edges}</svg>${nodes}`;
+    world.querySelectorAll(".mm-node").forEach((el) => {
+      el.addEventListener("pointerdown", (e) => startDrag(e, el));
+      el.addEventListener("dblclick", () => startEdit(el.dataset.id));
+    });
+    world.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
+    world.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
+      const hit = C.find(cur.root, b.dataset.toggle);
+      hit.node.collapsed = !hit.node.collapsed;
+      render(); scheduleSave(false);
+    }));
+  }
+  function fit() {
+    if (!cur) return;
+    const stage = $("#map-stage").getBoundingClientRect();
+    const pos = C.layout(cur.root);
+    const w = Math.max(...[...pos.values()].map((p) => p.x + p.w));
+    const h = Math.max(...[...pos.values()].map((p) => p.y + p.h));
+    view.k = Math.max(0.3, Math.min(1.15, (stage.width - 90) / w, (stage.height - 70) / h));
+    view.x = 45; view.y = Math.max(30, (stage.height - h * view.k) / 2);
+    render();
+  }
+  function select(id) { selected = id; render(); }
+  function startEdit(id) {
+    const el = document.querySelector(`.mm-node[data-id="${id}"]`);
+    const hit = C.find(cur.root, id);
+    if (!el || !hit) return;
+    selected = id;
+    const input = document.createElement("input");
+    input.className = "mm-edit";
+    input.value = hit.node.text;
+    el.replaceChildren(input);
+    input.focus(); input.select();
+    let done = false;
+    const commit = (save) => {
+      if (done) return; done = true;
+      if (save && input.value.trim()) { hit.node.text = input.value.trim(); scheduleSave(true); }
+      render();
+    };
+    input.addEventListener("blur", () => commit(true));
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") commit(true);
+      if (e.key === "Escape") commit(false);
+    });
+    input.addEventListener("pointerdown", (e) => e.stopPropagation());
+  }
+  function addChild() {
+    const node = C.addChild(cur.root, selected);
+    if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
+  }
+  function addSibling() {
+    const node = C.addSibling(cur.root, selected);
+    if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
+    else addChild();
+  }
+  function removeSelected() {
+    const hit = C.find(cur.root, selected);
+    if (!hit || !hit.parent) return;
+    const parentId = hit.parent.id;
+    if (C.remove(cur.root, selected)) { selected = parentId; render(); scheduleSave(true); }
+  }
+
+  /* 拖拽节点换父/排序；拖空白处平移；滚轮缩放 */
+  function startDrag(e, el) {
+    if (e.button !== 0) return;
+    const id = el.dataset.id;
+    select(id);
+    const startX = e.clientX, startY = e.clientY;
+    let dragging = false, target = null;
+    const move = (ev) => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+      dragging = true;
+      el.classList.add("dragging");
+      el.style.transform = `translate(${(ev.clientX - startX) / view.k}px, ${(ev.clientY - startY) / view.k}px)`;
+      target = null;
+      document.querySelectorAll(".mm-node").forEach((n) => n.classList.remove("drop-child", "drop-before", "drop-after"));
+      for (const n of document.querySelectorAll(".mm-node")) {
+        if (n === el) continue;
+        const r = n.getBoundingClientRect();
+        if (ev.clientX < r.left - 8 || ev.clientX > r.right + 8 || ev.clientY < r.top - 6 || ev.clientY > r.bottom + 6) continue;
+        const ratio = (ev.clientY - r.top) / r.height;
+        const mode = ratio < 0.28 ? "before" : ratio > 0.72 ? "after" : "child";
+        if (mode !== "child" && n.dataset.id === cur.root.id) continue;
+        target = { id: n.dataset.id, mode };
+        n.classList.add("drop-" + mode);
+        break;
+      }
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      if (dragging && target && C.move(cur.root, id, target.id, target.mode)) scheduleSave(true);
+      if (dragging) render();
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+  }
+  function bindStage() {
+    const stage = $("#map-stage");
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.target !== stage && e.target.id !== "map-world" && !e.target.classList.contains("mm-edges")) return;
+      const sx = e.clientX - view.x, sy = e.clientY - view.y;
+      const move = (ev) => { view.x = ev.clientX - sx; view.y = ev.clientY - sy; render(); };
+      const up = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+    });
+    stage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const r = stage.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      const k = Math.max(0.25, Math.min(2.2, view.k * (e.deltaY < 0 ? 1.1 : 0.9)));
+      view.x = px - (px - view.x) * (k / view.k);
+      view.y = py - (py - view.y) * (k / view.k);
+      view.k = k;
+      render();
+    }, { passive: false });
+    document.addEventListener("keydown", (e) => {
+      if ($("#map-editor").hidden || !cur || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      if (e.key === "Tab") { e.preventDefault(); addChild(); }
+      else if (e.key === "Enter") { e.preventDefault(); addSibling(); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); }
+      else if (e.key === "F2") { e.preventDefault(); startEdit(selected); }
+      else if (e.key.startsWith("Arrow")) {
+        e.preventDefault();
+        const hit = C.find(cur.root, selected);
+        if (!hit) return;
+        if (e.key === "ArrowLeft" && hit.parent) select(hit.parent.id);
+        if (e.key === "ArrowRight" && hit.node.children.length) { hit.node.collapsed = false; select(hit.node.children[0].id); }
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && hit.parent) {
+          const sib = hit.parent.children[hit.index + (e.key === "ArrowUp" ? -1 : 1)];
+          if (sib) select(sib.id);
+        }
+      }
+    });
+  }
+
+  function bind() {
+    $("#map-new").addEventListener("click", async () => {
+      const now = Date.now();
+      const m = { id: C.uid(), title: "未命名导图", bookId: "", bookTitle: "",
+        root: { id: C.uid(), text: "中心主题", collapsed: false, children: [C.createNode("分支一"), C.createNode("分支二")] },
+        createdAt: now, updatedAt: now };
+      await put("maps", m);
+      location.hash = `#/mindmap/${m.id}`;
+    });
+    const input = $("#map-import-input");
+    $("#map-import").addEventListener("click", () => input.click());
+    input.addEventListener("change", () => { if (input.files[0]) importMap(input.files[0]); input.value = ""; });
+    $("#map-rename").addEventListener("click", async () => {
+      const title = prompt("导图名称", cur.title);
+      if (title && title.trim()) { cur.title = title.trim(); $("#map-title").textContent = cur.title; scheduleSave(false); }
+    });
+    $("#map-book").addEventListener("change", async (e) => {
+      cur.bookId = e.target.value;
+      cur.bookTitle = e.target.selectedOptions[0].textContent.replace(/^《|》$/g, "");
+      if (!cur.bookId) cur.bookTitle = "";
+      scheduleSave(false);
+    });
+    $("#node-child").addEventListener("click", addChild);
+    $("#node-sibling").addEventListener("click", addSibling);
+    $("#node-delete").addEventListener("click", removeSelected);
+    $("#map-fit").addEventListener("click", fit);
+    $("#map-zoom-in").addEventListener("click", () => { view.k = Math.min(2.2, view.k * 1.15); render(); });
+    $("#map-zoom-out").addEventListener("click", () => { view.k = Math.max(0.25, view.k * 0.87); render(); });
+    $("#map-export").addEventListener("click", () => exportMap(cur));
+    $("#map-snapshot").addEventListener("click", async () => { await snapshotNow("手动保存"); $("#map-status").textContent = "版本已保存"; });
+    $("#map-history").addEventListener("click", () => { $("#history-panel").hidden = !$("#history-panel").hidden; });
+    bindStage();
+  }
+
+  function show(viewName, mapId) {
+    $("#home").hidden = true;
+    $("#reader").hidden = true;
+    $("#library").hidden = true;
+    $("#book-reader").hidden = true;
+    $("#mindmaps").hidden = viewName !== "list";
+    $("#map-editor").hidden = viewName !== "editor";
+    document.querySelectorAll(".topnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === "mindmap"));
+    if (viewName === "list") { document.title = "思维导图 · LiveBook"; renderList(); }
+    if (viewName === "editor") openMap(mapId).catch((e) => { $("#map-title").textContent = e.message; });
+  }
+  bind();
+  window.LiveBookMindmap = { show };
+})();
