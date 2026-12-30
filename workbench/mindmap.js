@@ -476,6 +476,8 @@ if (typeof document !== "undefined") (() => {
     $("#reader").hidden = true;
     $("#library").hidden = true;
     $("#book-reader").hidden = true;
+    $("#labs").hidden = true;
+    $("#lab-editor").hidden = true;
     $("#mindmaps").hidden = viewName !== "list";
     $("#map-editor").hidden = viewName !== "editor";
     document.querySelectorAll(".topnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === "mindmap"));
