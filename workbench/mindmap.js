@@ -279,24 +279,32 @@ if (typeof document !== "undefined") (() => {
     const pos = C.layout(cur.root);
     const world = $("#map-world");
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    const pct = $("#map-zoom-pct");
+    if (pct) pct.textContent = Math.round(view.k * 100) + "%";
+    const BRANCH = ["#1a73e8", "#e8710a", "#188038", "#9334e6", "#d93025", "#0097a7", "#c2185b", "#5f6368"];
     let edges = "", nodes = "";
-    const walk = (n) => {
+    const walk = (n, branch) => {
       const p = pos.get(n.id);
       const kids = n.collapsed ? [] : n.children;
-      for (const c of kids) {
+      kids.forEach((c, i) => {
+        const color = p.depth === 0 ? BRANCH[i % BRANCH.length] : branch;
         const q = pos.get(c.id);
         const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, mx = (x1 + x2) / 2;
-        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}"/>`;
-        walk(c);
-      }
+        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" stroke="${color}"/>`;
+        walk(c, color);
+      });
       const root = n === cur.root;
-      nodes += `<div class="mm-node${root ? " root" : ""}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
-        style="left:${p.x}px;top:${p.y}px;width:${p.w}px" title="${esc(n.text)}">
+      const tier = root ? " root" : p.depth === 1 ? " stage" : " sub";
+      const nodeStyle = root
+        ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;background:${branch};border-color:${branch}`
+        : `left:${p.x}px;top:${p.y}px;width:${p.w}px;--branch:${branch}`;
+      nodes += `<div class="mm-node${tier}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
+        style="${nodeStyle}" title="${esc(n.text)}">
         <span class="mm-text">${esc(n.text)}</span>
         ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? "展开" : "折叠"}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
       </div>`;
     };
-    walk(cur.root);
+    walk(cur.root, "#18181b");
     const maxX = Math.max(...[...pos.values()].map((p) => p.x + p.w)) + 80;
     const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h)) + 80;
     world.innerHTML = `<svg class="mm-edges" width="${maxX}" height="${maxY}">${edges}</svg>${nodes}`;
@@ -318,7 +326,8 @@ if (typeof document !== "undefined") (() => {
     const w = Math.max(...[...pos.values()].map((p) => p.x + p.w));
     const h = Math.max(...[...pos.values()].map((p) => p.y + p.h));
     view.k = Math.max(0.3, Math.min(1.15, (stage.width - 90) / w, (stage.height - 70) / h));
-    view.x = 45; view.y = Math.max(30, (stage.height - h * view.k) / 2);
+    view.x = Math.max(24, (stage.width - w * view.k) / 2);
+    view.y = Math.max(24, (stage.height - h * view.k) / 2);
     render();
   }
   function select(id) { selected = id; render(); }

@@ -172,31 +172,33 @@
   <p id="map-empty" class="empty" hidden>还没有导图，新建一张开始梳理。</p>
 </main>
 
-<main id="map-editor" class="page map-editor" hidden>
-  <div class="book-reader-head">
+<main id="map-editor" class="map-editor" hidden>
+  <div class="reader-toolbar">
     <a class="back" href="#/mindmaps">← 导图</a>
     <h1 id="map-title">加载中…</h1>
     <button id="map-rename" type="button" class="mini">重命名</button>
     <select id="map-book" aria-label="关联书籍"></select>
     <span id="map-status" class="muted"></span>
   </div>
-  <div class="map-toolbar">
-    <button id="node-child" type="button" class="mini">＋ 子节点 <kbd>Tab</kbd></button>
-    <button id="node-sibling" type="button" class="mini">＋ 同级 <kbd>Enter</kbd></button>
-    <button id="node-delete" type="button" class="mini">删除节点 <kbd>Del</kbd></button>
-    <span class="toolbar-sep"></span>
-    <button id="map-zoom-out" type="button" class="mini" aria-label="缩小">−</button>
-    <button id="map-zoom-in" type="button" class="mini" aria-label="放大">＋</button>
-    <button id="map-fit" type="button" class="mini">适应画布</button>
-    <span class="toolbar-sep"></span>
-    <button id="map-snapshot" type="button" class="mini">保存版本</button>
-    <button id="map-history" type="button" class="mini">历史版本</button>
-    <button id="map-export" type="button" class="mini">导出 JSON</button>
-  </div>
   <div class="map-layout">
     <section id="map-stage" class="map-stage" aria-label="思维导图画布">
       <div id="map-world"></div>
-      <p class="map-hint">拖节点换父或排序 · 拖空白平移 · 滚轮缩放 · 双击改名</p>
+      <div class="map-float map-actions">
+        <button id="node-child" type="button">＋ 子节点 <kbd>Tab</kbd></button>
+        <button id="node-sibling" type="button">＋ 同级 <kbd>Enter</kbd></button>
+        <button id="node-delete" type="button">删除 <kbd>Del</kbd></button>
+        <span class="toolbar-sep"></span>
+        <button id="map-snapshot" type="button">保存版本</button>
+        <button id="map-history" type="button">历史</button>
+        <button id="map-export" type="button">导出 JSON</button>
+      </div>
+      <div class="map-float map-zoom">
+        <button id="map-zoom-out" type="button" aria-label="缩小">−</button>
+        <span id="map-zoom-pct">100%</span>
+        <button id="map-zoom-in" type="button" aria-label="放大">＋</button>
+        <button id="map-fit" type="button">适应</button>
+      </div>
+      <p class="map-hint"><kbd>Tab</kbd> 子节点 · <kbd>Enter</kbd> 同级 · <kbd>双击</kbd> 改名 · 拖节点换父 · 拖空白平移 · 滚轮缩放</p>
     </section>
     <aside id="history-panel" class="history-panel" hidden>
       <h2>历史版本</h2>
