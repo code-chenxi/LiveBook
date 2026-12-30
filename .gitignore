@@ -1,0 +1,18 @@
+# Secrets: never commit env files
+.env
+*.env
+
+# AI session scratch / output
+.ai-tmp/
+.ai-out/
+
+# Local tooling / IDE
+.codebuddy/
+.opencode/
+.workbuddy/
+.vscode/
+.zcode/
+.worktrees/
+
+# Python
+__pycache__/

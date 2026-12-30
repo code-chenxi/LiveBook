@@ -1,0 +1,50 @@
+name: 缺陷
+description: 报告可复现的问题
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        创建后请立即补齐以下字段，不要写进正文：
+        - 类型（Type）：选择 `Bug`
+        - 标签：在模板默认标签外补充模块标签
+        - 指派人：必须指定
+        - 里程碑：归入当前里程碑
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 从初始状态开始，逐步写出操作顺序
+      value: |
+        1. 
+        2. 
+        3. 
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 包含报错信息、截图或日志片段
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 修复后如何确认问题不再出现
+      value: |
+        - [ ] 
+    validations:
+      required: true

@@ -1,0 +1,51 @@
+name: 功能需求
+description: 新增或调整功能
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        创建后请立即补齐以下字段，不要写进正文：
+        - 类型（Type）：选择 `Feature`
+        - 标签：在模板默认标签外补充模块标签
+        - 指派人：必须指定
+        - 里程碑：归入当前里程碑
+
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景
+      description: 为什么要做这件事，当前遇到什么问题
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围
+      description: 明确要改动的文件、模块或页面，以及明确不做的部分
+      value: |
+        - 
+        - 不做：
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 可执行、可核对的条件，逐条列出
+      value: |
+        - [ ] 
+        - [ ] 
+    validations:
+      required: true
+
+  - type: textarea
+    id: risk
+    attributes:
+      label: 风险与回滚
+      description: 可能的影响范围与回滚方式
+    validations:
+      required: false

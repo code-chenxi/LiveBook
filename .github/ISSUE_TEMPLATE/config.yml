@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 项目交接说明
+    url: https://github.com/code-chenxi/LiveBook/blob/main/HANDOFF.md
+    about: 提交前先阅读项目定位、需求边界与验收清单

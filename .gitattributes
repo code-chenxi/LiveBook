@@ -1,0 +1,41 @@
+# 统一行尾为 LF（AGENTS.md 第 5 节）。
+# Git 属性后匹配者覆盖先匹配者，因此顺序必须是：先全局 text=auto eol=lf，再逐类声明 binary。
+# 若反向书写，图片等二进制会被行尾转换破坏（仓库内 11 个 png/jpg/gif/ico 含 CRLF 字节）。
+
+# ---------- 全局：文本统一 LF ----------
+# text=auto 让 Git 自行识别二进制（含 NUL 字节者跳过转换），其余文本强制 LF
+* text=auto eol=lf
+
+# ---------- 二进制：禁止行尾转换（覆盖上面的全局规则） ----------
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.bmp binary
+*.svgz binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.pdf binary
+*.jar binary
+*.war binary
+*.class binary
+*.dump binary
+*.gz binary
+*.bz2 binary
+*.zip binary
+*.xdb binary
+*.so binary
+*.dll binary
+*.exe binary
+
+# ---------- 文本显式声明 ----------
+# shell 脚本必须 LF：CRLF 会让容器内 shebang 解析失败
+*.sh text eol=lf
+
+# svg 属文本，显式声明避免被自动识别误判
+*.svg text eol=lf

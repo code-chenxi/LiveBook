@@ -1,0 +1,47 @@
+name: 任务
+description: 文档、配置、清理等日常工作
+title: "chore: "
+labels: ["chore"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        创建后请立即补齐以下字段，不要写进正文：
+        - 类型（Type）：选择 `Task`
+        - 标签：在模板默认标签外补充模块标签
+        - 指派人：必须指定
+        - 里程碑：归入当前里程碑
+
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景
+      description: 这项任务为什么需要做
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围
+      value: |
+        - 
+        - 不做：
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      value: |
+        - [ ] 
+    validations:
+      required: true
+
+  - type: textarea
+    id: risk
+    attributes:
+      label: 风险与回滚
+    validations:
+      required: false
