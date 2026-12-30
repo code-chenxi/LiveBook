@@ -477,6 +477,7 @@ if (typeof document !== "undefined") (() => {
     $("#library").hidden = true;
     $("#book-reader").hidden = true;
     $("#labs").hidden = true;
+    { const d = $("#data"); if (d) d.hidden = true; }
     $("#lab-editor").hidden = true;
     $("#mindmaps").hidden = viewName !== "list";
     $("#map-editor").hidden = viewName !== "editor";
