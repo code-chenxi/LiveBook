@@ -121,6 +121,9 @@ function renderGroups() {
 /* ---------- routing ---------- */
 async function route() {
   if (location.hash === "#/library") { window.LiveBookLibrary?.show("library"); return; }
+  if (location.hash === "#/mindmaps") { window.LiveBookMindmap?.show("list"); return; }
+  const mapMatch = location.hash.match(/^#\/mindmap\/(.+)$/);
+  if (mapMatch) { window.LiveBookMindmap?.show("editor", decodeURIComponent(mapMatch[1])); return; }
   const bookMatch = location.hash.match(/^#\/book\/(.+)$/);
   if (bookMatch) { window.LiveBookLibrary?.show("book", decodeURIComponent(bookMatch[1])); return; }
   const match = location.hash.match(/^#\/doc\/(.+)$/);

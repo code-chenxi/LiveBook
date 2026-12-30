@@ -281,6 +281,8 @@ const LB = (() => {
     $("#reader").hidden = view !== "doc";
     $("#library").hidden = view !== "library";
     $("#book-reader").hidden = view !== "book";
+    $("#mindmaps").hidden = true;
+    $("#map-editor").hidden = true;
     document.querySelectorAll(".topnav a").forEach((a) =>
       a.classList.toggle("active", a.dataset.nav === (view === "library" || view === "book" ? "library" : "docs")));
     if (view === "library") { document.title = "书架 · LiveBook"; renderLibrary(); }
