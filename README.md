@@ -1,6 +1,6 @@
 # LiveBook
 
-LiveBook 静态工作台：文档阅读、书架与 PDF 阅读、笔记批注、思维导图，全部纯前端，没有后端、没有数据库。书籍与笔记存在浏览器本地（IndexedDB），不上传。
+LiveBook 静态工作台：文档阅读、书架与 PDF 阅读、笔记批注、思维导图、代码与 SQL 实验，全部纯前端，没有后端。书籍、笔记、导图与实验存在浏览器本地（IndexedDB），不上传。
 
 ## 本地预览
 
@@ -30,6 +30,7 @@ cd workbench && python3 -m http.server 8000
 - 阅读器：pdf.js 渲染（CDN 固定版本 3.11.174），翻页、跳页、缩放、书籍目录、键盘翻页，进度自动保存
 - 笔记批注：每本书一份 Markdown 笔记（编辑/预览，自动保存）；按页批注分重点、收藏、疑问（可标已理解），点击跳回对应页
 - 思维导图：多张导图存浏览器本地，可关联书架书籍；节点增删改、折叠、拖拽换父与同级排序、画布平移缩放；快捷键 Tab 加子节点、Enter 加同级、Delete 删除、双击或 F2 改名、方向键移动选中；历史版本自动快照保留最近 20 个可恢复；JSON 导入导出
+- 代码实验：JavaScript / Python / SQL 三种实验，可关联书架书籍，代码自动保存，运行记录保留最近 30 次；JS 在 Worker 里隔离运行（5 秒超时终止），Python 用 Pyodide（CDN 固定版本 0.27.8，首次运行下载约 10 MB），SQL 用 sql.js 即 SQLite wasm（CDN 固定版本 1.17.0），结果表格展示，实验库可导出/导入 `.sqlite` 文件；SQLite 只用于 SQL 实验区，应用数据仍存 IndexedDB。Pyodide 与 sql.js 走 CDN，离线时 Python/SQL 实验不可用，JS 实验不受影响
 - 默认白色，可切深色，选择记在浏览器本地
 
 技术形态：静态 HTML/CSS/JS，无框架、无构建依赖，`build.py` 只用 Python 标准库。注意：书架数据只在这台设备的这个浏览器里，清浏览器数据会一起清掉；全量导出/导入在第四期。
@@ -42,7 +43,7 @@ cd workbench && python3 -m http.server 8000
 |---|---|---|
 | 第一期 | 书架、PDF 阅读、笔记批注 | 已上线 |
 | 第二期 | 思维导图（节点编辑、拖拽、历史版本） | 已上线 |
-| 第三期 | 代码与 SQL 实验（JS 直接跑、Python Pyodide、SQL SQLite wasm） | 待做 |
+| 第三期 | 代码与 SQL 实验（JS 直接跑、Python Pyodide、SQL SQLite wasm） | 已上线 |
 | 第四期 | OCR（Tesseract.js）与数据迁移（全量导出/导入、旧数据库导入说明） | 待做 |
 
 ## 旧代码去哪了
