@@ -24,6 +24,7 @@
     <a href="#/library" data-nav="library" data-i18n="navLibrary">书架</a>
     <a href="#/mindmaps" data-nav="mindmap" data-i18n="navMindmap">导图</a>
     <a href="#/labs" data-nav="lab" data-i18n="navLab">实验</a>
+    <a href="#/data" data-nav="data" data-i18n="navData">数据</a>
   </nav>
   <div class="search">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -259,11 +260,45 @@
   </div>
 </main>
 
+<main id="data" class="page" hidden>
+  <section class="library-head"><h1 data-i18n="dataTitle">数据</h1></section>
+  <p class="stats">全部数据只在这台设备的这个浏览器里。换电脑或清浏览器前，先导出备份。</p>
+  <section id="data-overview" class="data-overview"></section>
+  <section class="data-actions">
+    <h2>全量备份（换电脑恢复用）</h2>
+    <p class="muted">书籍 PDF、笔记、批注、导图（含历史版本）、实验（含 SQL 库）打包成一个 zip。想把带批注的 PDF 发给别人看，去书架或阅读页用「导出批注版」，那是另一个文件。</p>
+    <div class="sel-row">
+      <button id="data-export" type="button" class="primary-btn">导出全量备份</button>
+      <button id="data-import" type="button" class="ghost-btn">导入备份…</button>
+      <input id="data-import-input" type="file" accept=".zip,application/zip" hidden>
+    </div>
+    <div id="data-preview" hidden>
+      <p id="data-preview-text"></p>
+      <div class="data-strategies" role="radiogroup" aria-label="导入冲突策略">
+        <label><input type="radio" name="data-strategy" value="merge" checked> 合并（冲突以备份为准）</label>
+        <label><input type="radio" name="data-strategy" value="skip"> 跳过冲突（保留本地）</label>
+        <label><input type="radio" name="data-strategy" value="replace"> 全部替换（先清空本地）</label>
+      </div>
+      <p id="data-plan-text" class="muted"></p>
+      <div class="sel-row">
+        <button id="data-import-apply" type="button" class="primary-btn">确认导入</button>
+        <button id="data-import-cancel" type="button" class="ghost-btn">取消</button>
+      </div>
+    </div>
+    <p id="data-status" class="muted" aria-live="polite"></p>
+  </section>
+  <section class="data-actions">
+    <h2>旧数据怎么接进来</h2>
+    <p class="muted">旧版的书籍、笔记、导图在 PostgreSQL 与 MinIO 里。把 MinIO 里的 PDF 取出来在书架重新导入，笔记导出成 Markdown 粘回每本书的笔记，导图导出 JSON 在导图页导入。详细步骤见仓库 README「旧数据迁移」一节。</p>
+  </section>
+</main>
+
 <footer class="footer">LiveBook · 纯静态工作台，内容来自仓库 <code>docs/</code></footer>
 <script src="./i18n.js" defer></script>
 <script src="./app.js" defer></script>
 <script src="./library.js" defer></script>
 <script src="./mindmap.js" defer></script>
 <script src="./lab.js" defer></script>
+<script src="./data.js" defer></script>
 </body>
 </html>
