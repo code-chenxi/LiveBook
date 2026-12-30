@@ -91,6 +91,8 @@ function renderMarkdown(md) {
   return { html: html.join("\n"), toc };
 }
 
+window.LiveBookRenderMarkdown = renderMarkdown;
+
 /* ---------- home list ---------- */
 function renderList() {
   const q = query.trim().toLowerCase();
@@ -118,17 +120,18 @@ function renderGroups() {
 
 /* ---------- routing ---------- */
 async function route() {
+  if (location.hash === "#/library") { window.LiveBookLibrary?.show("library"); return; }
+  const bookMatch = location.hash.match(/^#\/book\/(.+)$/);
+  if (bookMatch) { window.LiveBookLibrary?.show("book", decodeURIComponent(bookMatch[1])); return; }
   const match = location.hash.match(/^#\/doc\/(.+)$/);
   if (!match) {
-    $("#home").hidden = false;
-    $("#reader").hidden = true;
+    window.LiveBookLibrary?.show("home");
     document.title = "LiveBook 工作台";
     return;
   }
+  window.LiveBookLibrary?.show("doc");
   const path = decodeURI(match[1]);
   const doc = docs.find((d) => d.path === path) || docs.find((d) => d.path.endsWith("/" + path));
-  $("#home").hidden = true;
-  $("#reader").hidden = false;
   window.scrollTo(0, 0);
   if (!doc) {
     $("#article").innerHTML = "<h1>文档不存在</h1><p>这个链接指向的文档不在索引里，回到<a href=\"#/\">全部文档</a>看看。</p>";
