@@ -1,12 +1,160 @@
 "use strict";
 
+/* ---------- 纯逻辑（Node 可测）：Markdown 渲染、搜索高亮与摘要 ---------- */
+const DocCore = (() => {
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function inline(s) {
+    /* 先把行内代码摘出来占位，代码里的 ** / * / [] 不参与粗体等解析 */
+    const codes = [];
+    const stripped = String(s).replace(/\u0000/g, "").replace(/`([^`]+)`/g, (m, code) => {
+      codes.push(code);
+      return "\u0000" + (codes.length - 1) + "\u0000";
+    });
+    return esc(stripped)
+      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, href) =>
+        href.endsWith(".md") && !/^https?:/.test(href)
+          ? `<a href="#/doc/${href.replace(/^(\.\/|\.\.\/)+/, "")}">${text}</a>`
+          : `<a href="${href}" target="_blank" rel="noopener">${text}</a>`)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+      .replace(/\u0000(\d+)\u0000/g, (m, n) => "<code>" + esc(codes[Number(n)]) + "</code>");
+  }
+
+  /* ctx 跨引用块递归共享：标题 id 全文唯一，引用块内标题不进目录 */
+  function renderMarkdown(md, opts, ctx) {
+    opts = opts || {};
+    ctx = ctx || { nextId: 0, toc: [], depth: 0 };
+    const copyLabel = opts.copyLabel || "复制";
+    const lines = String(md).replace(/\r\n/g, "\n").split("\n");
+    const html = [];
+    let i = 0;
+    const isTableSep = (s) => /^\s*\|?[\s:|-]+\|?\s*$/.test(s) && s.includes("-");
+    const cells = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^```/.test(line)) {
+        const buf = [];
+        i++;
+        while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+        i++;
+        html.push(`<div class="code-block"><button type="button" class="code-copy" data-copy-code>${esc(copyLabel)}</button><pre><code>${esc(buf.join("\n"))}</code></pre></div>`);
+      } else if (/^(#{1,6})\s+/.test(line)) {
+        const [, hashes, text] = line.match(/^(#{1,6})\s+(.*)$/);
+        const level = hashes.length;
+        const id = "h-" + ctx.nextId++;
+        if (ctx.depth === 0 && (level === 2 || level === 3))
+          ctx.toc.push({ id, level, text: text.replace(/[*`]/g, "") });
+        html.push(`<h${level} id="${id}">${inline(text)}</h${level}>`);
+        i++;
+      } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+        html.push("<hr>"); i++;
+      } else if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const head = cells(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
+        html.push("<table><thead><tr>" + head.map((c) => `<th>${inline(c)}</th>`).join("") +
+          "</tr></thead><tbody>" +
+          rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") +
+          "</tbody></table>");
+      } else if (/^\s*>\s?/.test(line)) {
+        const buf = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+        ctx.depth++;
+        const inner = renderMarkdown(buf.join("\n"), opts, ctx).html;
+        ctx.depth--;
+        html.push(`<blockquote>${inner}</blockquote>`);
+      } else if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+        const ordered = /^\s*\d+[.)]/.test(line);
+        const items = [];
+        while (i < lines.length && (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+          if (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+            items.push(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, "").replace(/^\[( |x)\]\s*/i, (m, c) => (c.toLowerCase() === "x" ? "☑ " : "☐ ")));
+          } else {
+            items[items.length - 1] += " " + lines[i].trim();
+          }
+          i++;
+        }
+        const tag = ordered ? "ol" : "ul";
+        html.push(`<${tag}>` + items.map((t) => `<li>${inline(t)}</li>`).join("") + `</${tag}>`);
+      } else if (!line.trim()) {
+        i++;
+      } else {
+        const buf = [line.trim()];
+        i++;
+        while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*>|\s*([-*+]|\d+[.)])\s)/.test(lines[i])) buf.push(lines[i++].trim());
+        html.push(`<p>${inline(buf.join(" "))}</p>`);
+      }
+    }
+    return { html: html.join("\n"), toc: ctx.toc };
+  }
+
+  /* 搜索命中高亮：按原文位置切段转义，命中段包 <mark>，查询含特殊字符也安全 */
+  function highlightHtml(text, query) {
+    const raw = String(text ?? "");
+    const q = String(query || "").trim();
+    if (!q) return esc(raw);
+    const lower = raw.toLowerCase(), needle = q.toLowerCase();
+    let out = "", pos = 0;
+    for (;;) {
+      const hit = lower.indexOf(needle, pos);
+      if (hit < 0) break;
+      out += esc(raw.slice(pos, hit)) + "<mark>" + esc(raw.slice(hit, hit + q.length)) + "</mark>";
+      pos = hit + q.length;
+    }
+    return out + esc(raw.slice(pos));
+  }
+  /* 正文命中摘要：取首个命中点前后上下文，而不是固定开头摘要 */
+  function searchSnippet(text, query, radius) {
+    radius = radius == null ? 60 : radius;
+    const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+    const q = String(query || "").trim();
+    if (!q) return { text: flat.slice(0, radius * 2), matched: false };
+    const hit = flat.toLowerCase().indexOf(q.toLowerCase());
+    if (hit < 0) return { text: flat.slice(0, radius * 2), matched: false };
+    const start = Math.max(0, hit - radius);
+    const end = Math.min(flat.length, hit + q.length + radius);
+    return {
+      text: (start > 0 ? "…" : "") + flat.slice(start, end) + (end < flat.length ? "…" : ""),
+      matched: true,
+    };
+  }
+  /* 目录当前章节：最后一个顶部已滚过判定线的标题下标，无则 -1 */
+  function currentTocIndex(offsets, scrollY, lead) {
+    lead = lead == null ? 120 : lead;
+    let idx = -1;
+    for (let i = 0; i < offsets.length; i++) if (offsets[i] <= scrollY + lead) idx = i;
+    return idx;
+  }
+  /* 阅读位置记忆裁剪：只留最近 keep 篇 */
+  function pruneScrollMemory(map, keep) {
+    const entries = Object.entries(map || {}).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+    return Object.fromEntries(entries.slice(0, keep || 50));
+  }
+
+  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory };
+})();
+if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
+
+/* ---------- 浏览器端 ---------- */
+if (typeof document !== "undefined") (() => {
 const $ = (s) => document.querySelector(s);
 const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+const { esc, renderMarkdown, highlightHtml, searchSnippet } = DocCore;
 let docs = [];
 let docCount = 0;
 let activeGroup = "全部"; // 内部哨兵值，显示文案走 i18n
 let query = "";
 let docMissing = false;
+let routeSeq = 0;          // fetch 竞态防护：慢文档不覆盖后打开的
+let currentDocPath = null; // 阅读位置记忆
+let tocItems = [];         // [{id, linkEl, headEl}]
+let kbdIndex = -1;         // 搜索结果键盘导航
 const GROUP_KEYS = { "设计与计划": "groupDesign", "历史记录": "groupHistory", "共享规范": "groupShared" };
 const groupLabel = (g) => (g === "全部" ? t("allGroup") : GROUP_KEYS[g] ? t(GROUP_KEYS[g]) : g);
 
@@ -22,86 +170,63 @@ $("#theme").addEventListener("click", () => {
   syncThemePressed();
 });
 
-/* ---------- tiny markdown renderer (headings, code, tables, lists, quotes) ---------- */
-const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+window.LiveBookRenderMarkdown = (md) => renderMarkdown(md, { copyLabel: t("copy") });
 
-function inline(s) {
-  return esc(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, href) =>
-      href.endsWith(".md") && !/^https?:/.test(href)
-        ? `<a href="#/doc/${href.replace(/^(\.\/|\.\.\/)+/, "")}">${text}</a>`
-        : `<a href="${href}" target="_blank" rel="noopener">${text}</a>`)
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-    .replace(/~~([^~]+)~~/g, "<del>$1</del>");
-}
-
-function renderMarkdown(md) {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
-  const html = [];
-  const toc = [];
-  let i = 0;
-  const isTableSep = (s) => /^\s*\|?[\s:|-]+\|?\s*$/.test(s) && s.includes("-");
-  const cells = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-
-  while (i < lines.length) {
-    const line = lines[i];
-    if (/^```/.test(line)) {
-      const buf = [];
-      i++;
-      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
-      i++;
-      html.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`);
-    } else if (/^(#{1,6})\s+/.test(line)) {
-      const [, hashes, text] = line.match(/^(#{1,6})\s+(.*)$/);
-      const level = hashes.length;
-      const id = "h-" + toc.length;
-      if (level === 2 || level === 3) toc.push({ id, level, text: text.replace(/[*`]/g, "") });
-      html.push(`<h${level} id="${id}">${inline(text)}</h${level}>`);
-      i++;
-    } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
-      html.push("<hr>"); i++;
-    } else if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-      const head = cells(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
-      html.push("<table><thead><tr>" + head.map((c) => `<th>${inline(c)}</th>`).join("") +
-        "</tr></thead><tbody>" +
-        rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") +
-        "</tbody></table>");
-    } else if (/^\s*>\s?/.test(line)) {
-      const buf = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
-      html.push(`<blockquote>${renderMarkdown(buf.join("\n")).html}</blockquote>`);
-    } else if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]/.test(line);
-      const items = [];
-      while (i < lines.length && (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
-        if (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
-          items.push(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, "").replace(/^\[( |x)\]\s*/i, (m, c) => (c.toLowerCase() === "x" ? "☑ " : "☐ ")));
-        } else {
-          items[items.length - 1] += " " + lines[i].trim();
-        }
-        i++;
-      }
-      const tag = ordered ? "ol" : "ul";
-      html.push(`<${tag}>` + items.map((t) => `<li>${inline(t)}</li>`).join("") + `</${tag}>`);
-    } else if (!line.trim()) {
-      i++;
-    } else {
-      const buf = [line.trim()];
-      i++;
-      while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*>|\s*([-*+]|\d+[.)])\s)/.test(lines[i])) buf.push(lines[i++].trim());
-      html.push(`<p>${inline(buf.join(" "))}</p>`);
-    }
+/* 代码块复制按钮（文档与笔记预览共用，事件委托） */
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest && e.target.closest("[data-copy-code]");
+  if (!btn) return;
+  const code = btn.parentElement.querySelector("pre code");
+  if (!code) return;
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    btn.textContent = t("copyDone");
+  } catch (_) {
+    btn.textContent = t("copyFailed", "");
   }
-  return { html: html.join("\n"), toc };
-}
+  setTimeout(() => { btn.textContent = t("copy"); }, 1600);
+});
 
-window.LiveBookRenderMarkdown = renderMarkdown;
+/* ---------- 阅读位置记忆 ---------- */
+const SCROLL_KEY = "livebook-doc-scroll";
+function readScrollMemory() {
+  try { return JSON.parse(localStorage.getItem(SCROLL_KEY) || "{}"); } catch (_) { return {}; }
+}
+function saveScrollMemory() {
+  if (!currentDocPath || $("#reader").hidden) return;
+  try {
+    const map = readScrollMemory();
+    map[currentDocPath] = { y: Math.round(window.scrollY), at: Date.now() };
+    localStorage.setItem(SCROLL_KEY, JSON.stringify(DocCore.pruneScrollMemory(map, 50)));
+  } catch (_) { /* 隐私模式 */ }
+}
+let scrollRaf = 0;
+window.addEventListener("scroll", () => {
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    saveScrollMemory();
+    updateTocCurrent();
+  });
+}, { passive: true });
+window.addEventListener("pagehide", saveScrollMemory);
+
+/* ---------- 目录当前章节高亮 ---------- */
+function updateTocCurrent() {
+  if (!tocItems.length || $("#reader").hidden) return;
+  const offsets = tocItems.map((x) => x.headEl.getBoundingClientRect().top + window.scrollY);
+  const idx = DocCore.currentTocIndex(offsets, window.scrollY);
+  tocItems.forEach((x, i) => {
+    const on = i === idx;
+    if (x.linkEl.classList.contains("current") !== on) {
+      x.linkEl.classList.toggle("current", on);
+      if (on) {
+        x.linkEl.setAttribute("aria-current", "true");
+        x.linkEl.scrollIntoView({ block: "nearest" });
+      } else x.linkEl.removeAttribute("aria-current");
+    }
+  });
+}
 
 /* ---------- home list ---------- */
 function renderList() {
@@ -110,14 +235,20 @@ function renderList() {
     (activeGroup === "全部" || d.group === activeGroup) &&
     (!q || d.title.toLowerCase().includes(q) || d.text.toLowerCase().includes(q)));
   $("#empty").hidden = visible.length > 0;
+  kbdIndex = -1;
   const groups = [...new Set(visible.map((d) => d.group))];
   $("#list").innerHTML = groups.map((g) => `
     <h2 class="group-title">${esc(groupLabel(g))} · ${visible.filter((d) => d.group === g).length}</h2>
-    ${visible.filter((d) => d.group === g).map((d) => `
+    ${visible.filter((d) => d.group === g).map((d) => {
+      /* 正文命中时摘要显示命中上下文；标题与摘要都高亮命中词 */
+      const snippet = q ? searchSnippet(d.text, query.trim()) : null;
+      const excerpt = snippet && snippet.matched ? snippet.text : d.excerpt;
+      return `
       <a class="doc-row" href="#/doc/${encodeURI(d.path)}">
-        <span class="doc-head"><span class="doc-title">${esc(d.title)}</span>${d.date ? `<span class="doc-date">${d.date}</span>` : ""}</span>
-        <span class="doc-excerpt">${esc(d.excerpt)}</span>
-      </a>`).join("")}`).join("");
+        <span class="doc-head"><span class="doc-title">${highlightHtml(d.title, query)}</span>${d.date ? `<span class="doc-date">${d.date}</span>` : ""}</span>
+        <span class="doc-excerpt">${highlightHtml(excerpt, query)}</span>
+      </a>`;
+    }).join("")}`).join("");
 }
 
 function renderGroups() {
@@ -128,8 +259,19 @@ function renderGroups() {
     b.addEventListener("click", () => { activeGroup = b.dataset.group; renderGroups(); renderList(); }));
 }
 
+/* 搜索结果键盘上下导航：↑↓ 移动、Enter 打开、Esc 清空 */
+function moveKbd(delta) {
+  const rows = [...document.querySelectorAll("#list .doc-row")];
+  if (!rows.length) return;
+  kbdIndex = Math.max(0, Math.min(rows.length - 1, kbdIndex + delta));
+  rows.forEach((r, i) => r.classList.toggle("kbd-active", i === kbdIndex));
+  rows[kbdIndex].scrollIntoView({ block: "nearest" });
+}
+
 /* ---------- routing ---------- */
 async function route() {
+  const seq = ++routeSeq;
+  saveScrollMemory();
   if (location.hash === "#/library") { window.LiveBookLibrary?.show("library"); return; }
   if (location.hash === "#/mindmaps") { window.LiveBookMindmap?.show("list"); return; }
   if (location.hash === "#/data") { window.LiveBookData?.show(); return; }
@@ -142,6 +284,8 @@ async function route() {
   if (bookMatch) { window.LiveBookLibrary?.show("book", decodeURIComponent(bookMatch[1])); return; }
   const match = location.hash.match(/^#\/doc\/(.+)$/);
   if (!match) {
+    currentDocPath = null;
+    tocItems = [];
     window.LiveBookLibrary?.show("home");
     document.title = "LiveBook " + t("brandSub");
     return;
@@ -149,9 +293,11 @@ async function route() {
   window.LiveBookLibrary?.show("doc");
   const path = decodeURI(match[1]);
   const doc = docs.find((d) => d.path === path) || docs.find((d) => d.path.endsWith("/" + path));
-  window.scrollTo(0, 0);
   if (!doc) {
     docMissing = true;
+    currentDocPath = null;
+    tocItems = [];
+    window.scrollTo(0, 0);
     $("#article").innerHTML = `<h1>${esc(t("docNotFound"))}</h1><p>${esc(t("docNotFoundPre"))}<a href="#/">${esc(t("docNotFoundLink"))}</a>${esc(t("docNotFoundPost"))}</p>`;
     $("#toc").innerHTML = "";
     document.title = t("docNotFound") + " · LiveBook";
@@ -165,26 +311,65 @@ async function route() {
     if (!res.ok) throw new Error(String(res.status));
     md = await res.text();
   } catch (_) {
+    if (seq !== routeSeq) return;
     $("#article").innerHTML = `<h1>${esc(doc.title)}</h1><p>${esc(t("docLoadFailed"))}</p>`;
     $("#toc").innerHTML = "";
+    tocItems = [];
     return;
   }
-  const { html, toc } = renderMarkdown(md);
+  if (seq !== routeSeq) return; // 期间已打开别的页面，慢响应不覆盖
+  const { html, toc } = renderMarkdown(md, { copyLabel: t("copy") });
   $("#article").innerHTML = html;
-  $("#toc").innerHTML = toc.map((t) =>
-    `<a href="#${t.id}" class="${t.level === 3 ? "l3" : ""}">${esc(t.text)}</a>`).join("");
+  $("#toc").innerHTML = toc.map((item) =>
+    `<a href="#${item.id}" class="${item.level === 3 ? "l3" : ""}">${esc(item.text)}</a>`).join("");
+  tocItems = toc.map((item, i) => ({
+    id: item.id,
+    linkEl: $("#toc").children[i],
+    headEl: document.getElementById(item.id),
+  })).filter((x) => x.linkEl && x.headEl);
   $("#toc").querySelectorAll("a").forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
       document.getElementById(a.getAttribute("href").slice(1))?.scrollIntoView({ behavior: "smooth" });
+      closeMobileToc();
     }));
+  /* 回来恢复上次阅读位置；没读过回顶部 */
+  currentDocPath = doc.path;
+  const saved = readScrollMemory()[doc.path];
+  requestAnimationFrame(() => {
+    if (seq !== routeSeq) return;
+    window.scrollTo(0, saved && saved.y > 0 ? saved.y : 0);
+    updateTocCurrent();
+  });
 }
+
+/* 移动端目录：折叠抽屉，不再直接隐藏 */
+function closeMobileToc() {
+  $("#toc-wrap").classList.remove("open");
+  $("#toc-toggle").setAttribute("aria-expanded", "false");
+}
+$("#toc-toggle").addEventListener("click", () => {
+  const open = $("#toc-wrap").classList.toggle("open");
+  $("#toc-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+});
 
 /* ---------- search ---------- */
 $("#search").addEventListener("input", (e) => {
   query = e.target.value;
   if (location.hash !== "#/" && location.hash !== "") location.hash = "#/";
   renderList();
+});
+$("#search").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); moveKbd(1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); moveKbd(-1); }
+  else if (e.key === "Enter" && kbdIndex >= 0) {
+    const row = document.querySelectorAll("#list .doc-row")[kbdIndex];
+    if (row) { e.preventDefault(); row.click(); }
+  } else if (e.key === "Escape") {
+    e.target.value = "";
+    query = "";
+    renderList();
+  }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey &&
@@ -220,4 +405,6 @@ document.addEventListener("livebook-lang", () => {
   renderList();
   if (!$("#home").hidden) document.title = "LiveBook " + t("brandSub");
   else if (!$("#reader").hidden && docMissing) route();
+  else if (!$("#reader").hidden && currentDocPath) route(); // 目录/复制按钮文案跟随语言，位置靠记忆恢复
 });
+})();

@@ -471,7 +471,8 @@ if (typeof document !== "undefined") (() => {
       const labRows = plan.write.labs.map((l) => {
         const { dbFile, ...rest } = l;
         const bytes = pending.labDbs.get(l.id);
-        return { ...rest, dbBytes: bytes ? Array.from(bytes) : null };
+        /* 直接存 Uint8Array 副本，不转普通数组（内存数倍膨胀）；旧数组格式读取端兼容 */
+        return { ...rest, dbBytes: bytes ? new Uint8Array(bytes) : null };
       });
       /* 写入顺序：文件与附属记录先行，书目/导图/实验本体最后，
          中途失败时不留下指向不存在文件的书目（跨库无法原子化，靠预览全量校验兜底） */
@@ -483,6 +484,8 @@ if (typeof document !== "undefined") (() => {
       await writeRows(DBS.mindmaps.name, "maps", plan.write.maps, clear);
       await writeRows(DBS.labs.name, "runs", plan.write.runs, clear);
       await writeRows(DBS.labs.name, "labs", labRows, clear);
+      /* 导入替换了实验库：关掉实验区内存里的旧 sql.js Database，下次打开重读 */
+      if (window.LiveBookLab && window.LiveBookLab.resetAfterImport) window.LiveBookLab.resetAfterImport();
       $("#data-status").textContent = t("importDone");
       $("#data-preview").hidden = true;
       pending = null;
