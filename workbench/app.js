@@ -1,15 +1,25 @@
 "use strict";
 
 const $ = (s) => document.querySelector(s);
+const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
 let docs = [];
-let activeGroup = "全部";
+let docCount = 0;
+let activeGroup = "全部"; // 内部哨兵值，显示文案走 i18n
 let query = "";
+let docMissing = false;
+const GROUP_KEYS = { "设计与计划": "groupDesign", "历史记录": "groupHistory", "共享规范": "groupShared" };
+const groupLabel = (g) => (g === "全部" ? t("allGroup") : GROUP_KEYS[g] ? t(GROUP_KEYS[g]) : g);
 
 /* ---------- theme ---------- */
+function syncThemePressed() {
+  $("#theme").setAttribute("aria-pressed", document.documentElement.dataset.theme === "dark" ? "true" : "false");
+}
+syncThemePressed();
 $("#theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
-  localStorage.setItem("livebook-theme", next);
+  try { localStorage.setItem("livebook-theme", next); } catch (_) { /* 隐私模式 */ }
+  syncThemePressed();
 });
 
 /* ---------- tiny markdown renderer (headings, code, tables, lists, quotes) ---------- */
@@ -102,7 +112,7 @@ function renderList() {
   $("#empty").hidden = visible.length > 0;
   const groups = [...new Set(visible.map((d) => d.group))];
   $("#list").innerHTML = groups.map((g) => `
-    <h2 class="group-title">${esc(g)} · ${visible.filter((d) => d.group === g).length}</h2>
+    <h2 class="group-title">${esc(groupLabel(g))} · ${visible.filter((d) => d.group === g).length}</h2>
     ${visible.filter((d) => d.group === g).map((d) => `
       <a class="doc-row" href="#/doc/${encodeURI(d.path)}">
         <span class="doc-head"><span class="doc-title">${esc(d.title)}</span>${d.date ? `<span class="doc-date">${d.date}</span>` : ""}</span>
@@ -113,7 +123,7 @@ function renderList() {
 function renderGroups() {
   const names = ["全部", ...new Set(docs.map((d) => d.group))];
   $("#groups").innerHTML = names.map((n) =>
-    `<button type="button" data-group="${esc(n)}" class="${n === activeGroup ? "active" : ""}">${esc(n)}</button>`).join("");
+    `<button type="button" data-group="${esc(n)}" aria-pressed="${n === activeGroup}" class="${n === activeGroup ? "active" : ""}">${esc(groupLabel(n))}</button>`).join("");
   $("#groups").querySelectorAll("button").forEach((b) =>
     b.addEventListener("click", () => { activeGroup = b.dataset.group; renderGroups(); renderList(); }));
 }
@@ -133,7 +143,7 @@ async function route() {
   const match = location.hash.match(/^#\/doc\/(.+)$/);
   if (!match) {
     window.LiveBookLibrary?.show("home");
-    document.title = "LiveBook 工作台";
+    document.title = "LiveBook " + t("brandSub");
     return;
   }
   window.LiveBookLibrary?.show("doc");
@@ -141,12 +151,24 @@ async function route() {
   const doc = docs.find((d) => d.path === path) || docs.find((d) => d.path.endsWith("/" + path));
   window.scrollTo(0, 0);
   if (!doc) {
-    $("#article").innerHTML = "<h1>文档不存在</h1><p>这个链接指向的文档不在索引里，回到<a href=\"#/\">全部文档</a>看看。</p>";
+    docMissing = true;
+    $("#article").innerHTML = `<h1>${esc(t("docNotFound"))}</h1><p>${esc(t("docNotFoundPre"))}<a href="#/">${esc(t("docNotFoundLink"))}</a>${esc(t("docNotFoundPost"))}</p>`;
+    $("#toc").innerHTML = "";
+    document.title = t("docNotFound") + " · LiveBook";
+    return;
+  }
+  docMissing = false;
+  document.title = doc.title + " · LiveBook";
+  let md;
+  try {
+    const res = await fetch("content/" + encodeURI(doc.path));
+    if (!res.ok) throw new Error(String(res.status));
+    md = await res.text();
+  } catch (_) {
+    $("#article").innerHTML = `<h1>${esc(doc.title)}</h1><p>${esc(t("docLoadFailed"))}</p>`;
     $("#toc").innerHTML = "";
     return;
   }
-  document.title = doc.title + " · LiveBook";
-  const md = await (await fetch("content/" + encodeURI(doc.path))).text();
   const { html, toc } = renderMarkdown(md);
   $("#article").innerHTML = html;
   $("#toc").innerHTML = toc.map((t) =>
@@ -165,20 +187,37 @@ $("#search").addEventListener("input", (e) => {
   renderList();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) &&
+      !document.activeElement.isContentEditable) {
     e.preventDefault();
     $("#search").focus();
   }
 });
 
 /* ---------- boot ---------- */
+function renderStats() {
+  if (docCount) $("#stats").textContent = t("docsStats", docCount);
+}
 fetch("index.json")
-  .then((r) => r.json())
+  .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
   .then((data) => {
     docs = data.docs;
-    $("#stats").textContent = `共 ${data.count} 篇 · 设计与计划 / 历史记录 / 共享规范`;
+    docCount = data.count;
+    renderStats();
     renderGroups();
     renderList();
     route();
+  })
+  .catch(() => {
+    $("#stats").textContent = t("docsLoadFailed");
+    route();
   });
 window.addEventListener("hashchange", route);
+document.addEventListener("livebook-lang", () => {
+  renderStats();
+  renderGroups();
+  renderList();
+  if (!$("#home").hidden) document.title = "LiveBook " + t("brandSub");
+  else if (!$("#reader").hidden && docMissing) route();
+});

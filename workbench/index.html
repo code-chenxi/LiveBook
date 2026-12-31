@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LiveBook 工作台</title>
-<meta name="description" content="LiveBook 静态工作台：文档阅读、书架与 PDF 阅读、划线批注、思维导图、代码与 SQL 实验、数据迁移，纯前端，数据存浏览器本地。">
+<meta name="description" data-i18n-content="metaDesc" content="LiveBook 静态工作台：文档阅读、书架与 PDF 阅读、划线批注、思维导图、代码与 SQL 实验、数据迁移，纯前端，数据存浏览器本地。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a73e8'/%3E%3Cpath d='M10 7h9a3 3 0 0 1 3 3v15H13a3 3 0 0 1-3-3z' fill='%23fff'/%3E%3Cpath d='M10 22a3 3 0 0 1 3-3h9' stroke='%231a73e8' stroke-width='2' fill='none'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./styles.css">
 <script>
@@ -19,7 +19,7 @@
     <span>LiveBook</span>
     <span class="brand-sub" data-i18n="brandSub">工作台</span>
   </a>
-  <nav class="topnav" aria-label="主导航">
+  <nav class="topnav" aria-label="主导航" data-i18n-aria="mainNav">
     <a href="#/" data-nav="docs" data-i18n="navDocs">文档</a>
     <a href="#/library" data-nav="library" data-i18n="navLibrary">书架</a>
     <a href="#/mindmaps" data-nav="mindmap" data-i18n="navMindmap">导图</a>
@@ -28,10 +28,10 @@
   </nav>
   <div class="search">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="search" type="search" placeholder="搜索文档标题或正文…（ / ）" data-i18n-ph="searchPh" autocomplete="off" aria-label="搜索文档">
+    <input id="search" type="search" placeholder="搜索文档标题或正文…（ / ）" data-i18n-ph="searchPh" autocomplete="off" aria-label="搜索文档" data-i18n-aria="searchAria">
   </div>
   <button id="lang-toggle" type="button" aria-label="切换语言 / Switch language">EN</button>
-  <button id="theme" type="button" aria-label="切换深色模式">
+  <button id="theme" type="button" aria-label="切换深色模式" data-i18n-aria="themeToggle" aria-pressed="false">
     <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5z"/></svg>
     <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
   </button>
@@ -41,10 +41,10 @@
   <section class="intro">
     <h1 data-i18n="docsTitle">设计与计划文档</h1>
     <p id="stats" class="stats"></p>
-    <nav id="groups" class="groups" aria-label="文档分组"></nav>
+    <nav id="groups" class="groups" aria-label="文档分组" data-i18n-aria="groupsAria"></nav>
   </section>
   <section id="list" aria-live="polite"></section>
-  <p id="empty" class="empty" hidden>没有匹配的文档，换个关键词试试。</p>
+  <p id="empty" class="empty" hidden data-i18n="noDocsMatch">没有匹配的文档，换个关键词试试。</p>
 </main>
 
 <main id="reader" class="page reader" hidden>
@@ -53,7 +53,7 @@
     <article id="article" class="article"></article>
     <aside class="toc-wrap">
       <p class="toc-title" data-i18n="tocTitle">本页目录</p>
-      <nav id="toc" class="toc" aria-label="本页目录"></nav>
+      <nav id="toc" class="toc" aria-label="本页目录" data-i18n-aria="tocAria"></nav>
     </aside>
   </div>
 </main>
@@ -61,11 +61,11 @@
 <main id="library" class="page library-page" hidden>
   <section class="library-head">
     <h1 data-i18n="navLibrary">书架</h1>
-    <p class="stats">书存在这台设备的浏览器里，不上传。点封面继续读，⋯ 里可重命名、导出批注版。</p>
+    <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点封面继续读，⋯ 里可重命名、导出批注版。</p>
     <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
   </section>
   <section id="book-grid" class="book-grid" aria-live="polite"></section>
-  <p id="book-empty" class="empty" hidden>书架还是空的，点导入卡加第一本 PDF。</p>
+  <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的，点导入卡加第一本 PDF。</p>
 </main>
 
 <main id="book-reader" class="book-reader" hidden>
@@ -73,89 +73,89 @@
     <a class="back" href="#/library" data-i18n="backLibrary">← 书架</a>
     <h1 id="book-title">加载中…</h1>
     <div class="reader-tools">
-      <button id="toggle-outline" type="button" data-i18n="outline">目录</button>
-      <button id="page-prev" type="button" aria-label="上一页">‹</button>
-      <span class="page-jump"><input id="page-input" type="number" min="1" value="1" aria-label="页码"> / <span id="page-total">–</span> · <span id="page-pct">0%</span></span>
-      <button id="page-next" type="button" aria-label="下一页">›</button>
+      <button id="toggle-outline" type="button" data-i18n="outline" aria-pressed="false">目录</button>
+      <button id="page-prev" type="button" aria-label="上一页" data-i18n-aria="prevPage">‹</button>
+      <span class="page-jump"><input id="page-input" type="number" min="1" value="1" aria-label="页码" data-i18n-aria="pageNumber"> / <span id="page-total">–</span> · <span id="page-pct">0%</span></span>
+      <button id="page-next" type="button" aria-label="下一页" data-i18n-aria="nextPage">›</button>
       <span class="toolbar-sep"></span>
-      <button id="zoom-out" type="button" aria-label="缩小">−</button>
+      <button id="zoom-out" type="button" aria-label="缩小" data-i18n-aria="zoomOut">−</button>
       <span id="zoom-pct" class="zoom-pct">100%</span>
-      <button id="zoom-in" type="button" aria-label="放大">＋</button>
-      <button type="button" data-fit="width" data-i18n="fitWidth">适宽</button>
-      <button type="button" data-fit="height" data-i18n="fitHeight">适高</button>
-      <button type="button" data-fit="actual" data-i18n="fitActual">实际</button>
+      <button id="zoom-in" type="button" aria-label="放大" data-i18n-aria="zoomIn">＋</button>
+      <button type="button" aria-pressed="false" data-fit="width" data-i18n="fitWidth">适宽</button>
+      <button type="button" aria-pressed="false" data-fit="height" data-i18n="fitHeight">适高</button>
+      <button type="button" aria-pressed="false" data-fit="actual" data-i18n="fitActual">实际</button>
       <span class="toolbar-sep"></span>
-      <button type="button" data-readmode="single" data-i18n="modeSingle">单页</button>
-      <button type="button" data-readmode="scroll" data-i18n="modeScroll">连续</button>
+      <button type="button" aria-pressed="false" data-readmode="single" data-i18n="modeSingle">单页</button>
+      <button type="button" aria-pressed="false" data-readmode="scroll" data-i18n="modeScroll">连续</button>
       <span class="toolbar-sep"></span>
       <button id="extract-text" type="button" data-i18n="extract">提取文字</button>
       <button id="export-annotated" type="button" data-i18n="exportAnnotated">导出批注版</button>
-      <button id="toggle-notes" type="button" data-i18n="notes">笔记</button>
+      <button id="toggle-notes" type="button" data-i18n="notes" aria-pressed="false">笔记</button>
     </div>
   </div>
   <div class="reader-layout">
     <aside id="outline-panel" class="reader-side outline-panel" hidden>
-      <p class="toc-title">目录</p>
-      <nav id="outline" aria-label="书籍目录"></nav>
+      <p class="toc-title" data-i18n="outline">目录</p>
+      <nav id="outline" aria-label="书籍目录" data-i18n-aria="outlineAria"></nav>
     </aside>
-    <section id="pdf-stage" class="pdf-stage" aria-label="PDF 阅读区">
+    <section id="pdf-stage" class="pdf-stage" aria-label="PDF 阅读区" data-i18n-aria="pdfStageAria">
       <div id="page-wrap" class="page-wrap">
         <canvas id="pdf-canvas"></canvas>
         <div id="hl-layer" class="hl-layer"></div>
         <div id="text-layer" class="textLayer"></div>
       </div>
-      <p id="scan-hint" class="scan-hint" hidden>扫描版无文字层，不能划线；点「提取文字」走 OCR。</p>
+      <p id="scan-hint" class="scan-hint" hidden data-i18n="scanHint">扫描版无文字层，不能划线；点「提取文字」走 OCR。</p>
     </section>
     <aside id="notes-panel" class="reader-side notes-panel" hidden>
-      <h2>笔记</h2>
+      <h2 data-i18n="notes">笔记</h2>
       <div class="note-tabs">
-        <button type="button" data-note-tab="edit" class="active">编辑</button>
-        <button type="button" data-note-tab="preview">预览</button>
-        <span id="note-status" class="muted"></span>
+        <button type="button" data-note-tab="edit" class="active" data-i18n="edit" aria-pressed="true">编辑</button>
+        <button type="button" data-note-tab="preview" data-i18n="preview" aria-pressed="false">预览</button>
+        <span id="note-status" class="muted" aria-live="polite"></span>
       </div>
-      <textarea id="note-editor" placeholder="这本书的 Markdown 笔记，自动保存到本地…" aria-label="书籍笔记"></textarea>
+      <textarea id="note-editor" placeholder="这本书的 Markdown 笔记，自动保存到本地…" data-i18n-ph="notePh" aria-label="书籍笔记" data-i18n-aria="bookNoteAria"></textarea>
       <div id="note-preview" class="article" hidden></div>
-      <h2>批注</h2>
-      <p class="muted anno-hint">在正文里选中文字即可高亮、划线、写评论。</p>
+      <h2 data-i18n="annotations">批注</h2>
+      <p class="muted anno-hint" data-i18n="annoHint">在正文里选中文字即可高亮、划线、写评论。</p>
       <div id="annotation-list"></div>
     </aside>
   </div>
   <div id="sel-tools" class="sel-tools" hidden>
     <div class="sel-row">
-      <button type="button" class="swatch" data-hl-color="yellow" style="background:#ffd54f" aria-label="黄色高亮"></button>
-      <button type="button" class="swatch" data-hl-color="green" style="background:#81c784" aria-label="绿色高亮"></button>
-      <button type="button" class="swatch" data-hl-color="pink" style="background:#f48fb1" aria-label="粉色高亮"></button>
-      <button type="button" class="swatch" data-hl-color="blue" style="background:#64b5f6" aria-label="蓝色高亮"></button>
-      <button type="button" id="sel-underline">下划线</button>
-      <button type="button" id="sel-comment">批注</button>
-      <button type="button" id="sel-copy">复制</button>
+      <button type="button" class="swatch" data-hl-color="yellow" style="background:#ffd54f" aria-label="黄色高亮" data-i18n-aria="hlYellow"></button>
+      <button type="button" class="swatch" data-hl-color="green" style="background:#81c784" aria-label="绿色高亮" data-i18n-aria="hlGreen"></button>
+      <button type="button" class="swatch" data-hl-color="pink" style="background:#f48fb1" aria-label="粉色高亮" data-i18n-aria="hlPink"></button>
+      <button type="button" class="swatch" data-hl-color="blue" style="background:#64b5f6" aria-label="蓝色高亮" data-i18n-aria="hlBlue"></button>
+      <button type="button" id="sel-underline" data-i18n="underline">下划线</button>
+      <button type="button" id="sel-comment" data-i18n="comment">批注</button>
+      <button type="button" id="sel-copy" data-i18n="copy">复制</button>
     </div>
     <div id="sel-comment-row" class="sel-row" hidden>
-      <input id="sel-comment-input" type="text" placeholder="写评论…" aria-label="批注评论">
-      <button type="button" id="sel-comment-save" class="primary-btn">保存</button>
+      <input id="sel-comment-input" type="text" placeholder="写评论…" data-i18n-ph="commentPh" aria-label="批注评论" data-i18n-aria="commentAria">
+      <button type="button" id="sel-comment-save" class="primary-btn" data-i18n="save">保存</button>
     </div>
   </div>
   <div id="anno-pop" class="anno-pop" hidden>
     <p id="anno-pop-quote" class="anno-pop-quote"></p>
-    <textarea id="anno-pop-comment" placeholder="评论…" aria-label="批注评论"></textarea>
+    <textarea id="anno-pop-comment" placeholder="评论…" data-i18n-ph="commentOnlyPh" aria-label="批注评论" data-i18n-aria="commentAria"></textarea>
     <div class="sel-row">
-      <button type="button" id="anno-pop-save" class="primary-btn">保存</button>
-      <button type="button" id="anno-pop-delete">删除批注</button>
-      <button type="button" id="anno-pop-close">关闭</button>
+      <button type="button" id="anno-pop-save" class="primary-btn" data-i18n="save">保存</button>
+      <button type="button" id="anno-pop-delete" data-i18n="deleteAnnotation">删除批注</button>
+      <button type="button" id="anno-pop-close" data-i18n="close">关闭</button>
     </div>
   </div>
-  <section id="ocr-panel" class="ocr-panel" hidden aria-label="提取文字">
+  <section id="ocr-panel" class="ocr-panel" hidden aria-label="提取文字" data-i18n-aria="ocrAria">
     <div class="ocr-head">
-      <strong>本页文字</strong>
-      <span id="ocr-status" class="muted"></span>
-      <button id="ocr-close" type="button" class="mini">关闭</button>
+      <strong data-i18n="ocrTitle">本页文字</strong>
+      <span id="ocr-status" class="muted" aria-live="polite"></span>
+      <button id="ocr-close" type="button" class="mini" data-i18n="close">关闭</button>
     </div>
-    <textarea id="ocr-text" placeholder="提取结果会出现在这里…" aria-label="提取结果"></textarea>
+    <textarea id="ocr-text" placeholder="提取结果会出现在这里…" data-i18n-ph="ocrPh" aria-label="提取结果" data-i18n-aria="ocrResultAria"></textarea>
     <div class="sel-row">
-      <button id="ocr-copy" type="button" class="mini">复制</button>
-      <button id="ocr-to-note" type="button" class="primary-btn">存入笔记</button>
+      <button id="ocr-copy" type="button" class="mini" data-i18n="copy">复制</button>
+      <button id="ocr-to-note" type="button" class="primary-btn" data-i18n="saveToNote">存入笔记</button>
     </div>
-    <p class="muted">有文字层直接提取；扫描页用 Tesseract.js 在本机识别（中英），首次下载语言包较慢，离线不可用，准确率有限。</p>
+    <p class="muted" data-i18n="ocrNote">有文字层直接提取；扫描页用 Tesseract.js 在本机识别（中英），首次下载语言包较慢，离线不可用，准确率有限。</p>
   </section>
 </main>
 
@@ -163,47 +163,47 @@
   <section class="library-head">
     <h1 data-i18n="mindmapsTitle">思维导图</h1>
     <span class="head-actions">
-      <button id="map-import" type="button" class="ghost-btn">导入 JSON</button>
-      <button id="map-new" type="button" class="primary-btn">新建导图</button>
+      <button id="map-import" type="button" class="ghost-btn" data-i18n="importJson">导入 JSON</button>
+      <button id="map-new" type="button" class="primary-btn" data-i18n="newMap">新建导图</button>
     </span>
     <input id="map-import-input" type="file" accept="application/json,.json" hidden>
   </section>
-  <p class="stats">导图存在这台设备的浏览器里，不上传。点开编辑，Tab 加子节点，Enter 加同级。</p>
+  <p class="stats" data-i18n="mapsHint">导图存在这台设备的浏览器里，不上传。点开编辑，Tab 加子节点，Enter 加同级。</p>
   <section id="map-grid" class="map-grid" aria-live="polite"></section>
-  <p id="map-empty" class="empty" hidden>还没有导图，新建一张开始梳理。</p>
+  <p id="map-empty" class="empty" hidden data-i18n="mapEmpty">还没有导图，新建一张开始梳理。</p>
 </main>
 
 <main id="map-editor" class="map-editor" hidden>
   <div class="reader-toolbar">
-    <a class="back" href="#/mindmaps">← 导图</a>
+    <a class="back" href="#/mindmaps" data-i18n="backMaps">← 导图</a>
     <h1 id="map-title">加载中…</h1>
-    <button id="map-rename" type="button" class="mini">重命名</button>
-    <select id="map-book" aria-label="关联书籍"></select>
-    <span id="map-status" class="muted"></span>
+    <button id="map-rename" type="button" class="mini" data-i18n="rename">重命名</button>
+    <select id="map-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
+    <span id="map-status" class="muted" aria-live="polite"></span>
   </div>
   <div class="map-layout">
-    <section id="map-stage" class="map-stage" aria-label="思维导图画布">
+    <section id="map-stage" class="map-stage" aria-label="思维导图画布" data-i18n-aria="mapStageAria">
       <div id="map-world"></div>
       <div class="map-float map-actions">
-        <button id="node-child" type="button">＋ 子节点 <kbd>Tab</kbd></button>
-        <button id="node-sibling" type="button">＋ 同级 <kbd>Enter</kbd></button>
-        <button id="node-delete" type="button">删除 <kbd>Del</kbd></button>
+        <button id="node-child" type="button"><span data-i18n="nodeChild">＋ 子节点</span> <kbd>Tab</kbd></button>
+        <button id="node-sibling" type="button"><span data-i18n="nodeSibling">＋ 同级</span> <kbd>Enter</kbd></button>
+        <button id="node-delete" type="button"><span data-i18n="delete">删除</span> <kbd>Del</kbd></button>
         <span class="toolbar-sep"></span>
-        <button id="map-snapshot" type="button">保存版本</button>
-        <button id="map-history" type="button">历史</button>
-        <button id="map-export" type="button">导出 JSON</button>
+        <button id="map-snapshot" type="button" data-i18n="saveVersion">保存版本</button>
+        <button id="map-history" type="button" data-i18n="history" aria-pressed="false">历史</button>
+        <button id="map-export" type="button" data-i18n="exportJson">导出 JSON</button>
       </div>
       <div class="map-float map-zoom">
-        <button id="map-zoom-out" type="button" aria-label="缩小">−</button>
+        <button id="map-zoom-out" type="button" aria-label="缩小" data-i18n-aria="zoomOut">−</button>
         <span id="map-zoom-pct">100%</span>
-        <button id="map-zoom-in" type="button" aria-label="放大">＋</button>
-        <button id="map-fit" type="button">适应</button>
+        <button id="map-zoom-in" type="button" aria-label="放大" data-i18n-aria="zoomIn">＋</button>
+        <button id="map-fit" type="button" data-i18n="fitView">适应</button>
       </div>
-      <p class="map-hint"><kbd>Tab</kbd> 子节点 · <kbd>Enter</kbd> 同级 · <kbd>双击</kbd> 改名 · 拖节点换父 · 拖空白平移 · 滚轮缩放</p>
+      <p class="map-hint"><kbd>Tab</kbd> <span data-i18n="hintChild">子节点</span> · <kbd>Enter</kbd> <span data-i18n="hintSibling">同级</span> · <kbd data-i18n="hintRenameKey">双击</kbd> <span data-i18n="hintRename">改名</span> · <span data-i18n="hintDragParent">拖节点换父</span> · <span data-i18n="hintDragPan">拖空白平移</span> · <span data-i18n="hintWheel">滚轮缩放</span></p>
     </section>
     <aside id="history-panel" class="history-panel" hidden>
-      <h2>历史版本</h2>
-      <p class="muted">自动快照与手动保存，最近 20 个。</p>
+      <h2 data-i18n="historyTitle">历史版本</h2>
+      <p class="muted" data-i18n="historyHint">自动快照与手动保存，最近 20 个。</p>
       <div id="version-list"></div>
     </aside>
   </div>
@@ -213,48 +213,48 @@
   <section class="library-head">
     <h1 data-i18n="labsTitle">代码实验</h1>
     <span class="head-actions">
-      <select id="lab-new-lang" aria-label="实验语言">
+      <select id="lab-new-lang" aria-label="实验语言" data-i18n-aria="labLangAria">
         <option value="js">JavaScript</option>
         <option value="python">Python</option>
         <option value="sql">SQL</option>
       </select>
-      <button id="lab-new" type="button" class="primary-btn">新建实验</button>
+      <button id="lab-new" type="button" class="primary-btn" data-i18n="newLab">新建实验</button>
     </span>
   </section>
-  <p class="stats">代码在浏览器里直接运行，实验和运行记录存在这台设备本地，不上传。</p>
+  <p class="stats" data-i18n="labsHint">代码在浏览器里直接运行，实验和运行记录存在这台设备本地，不上传。</p>
   <section id="lab-grid" class="map-grid" aria-live="polite"></section>
-  <p id="lab-empty" class="empty" hidden>还没有实验，选个语言新建一个。</p>
+  <p id="lab-empty" class="empty" hidden data-i18n="labEmpty">还没有实验，选个语言新建一个。</p>
 </main>
 
 <main id="lab-editor" class="page lab-editor" hidden>
   <div class="book-reader-head">
-    <a class="back" href="#/labs">← 实验</a>
+    <a class="back" href="#/labs" data-i18n="backLabs">← 实验</a>
     <span id="lab-lang-badge" class="lab-badge"></span>
     <h1 id="lab-title">加载中…</h1>
-    <button id="lab-rename" type="button" class="mini">重命名</button>
-    <select id="lab-book" aria-label="关联书籍"></select>
-    <span id="lab-status" class="muted"></span>
+    <button id="lab-rename" type="button" class="mini" data-i18n="rename">重命名</button>
+    <select id="lab-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
+    <span id="lab-status" class="muted" aria-live="polite"></span>
   </div>
   <div class="map-toolbar">
-    <button id="lab-run" type="button" class="primary-btn lab-run-btn">运行 <kbd>Ctrl+Enter</kbd></button>
-    <button id="lab-sample" type="button" class="mini">填充示例</button>
-    <button id="lab-clear" type="button" class="mini">清空输出</button>
+    <button id="lab-run" type="button" class="primary-btn lab-run-btn"><span id="lab-run-label">运行</span> <kbd>Ctrl+Enter</kbd></button>
+    <button id="lab-sample" type="button" class="mini" data-i18n="fillSample">填充示例</button>
+    <button id="lab-clear" type="button" class="mini" data-i18n="clearOutput">清空输出</button>
     <span id="lab-sql-tools" hidden>
       <span class="toolbar-sep"></span>
-      <button id="lab-db-export" type="button" class="mini">导出 .sqlite</button>
-      <button id="lab-db-import" type="button" class="mini">导入 .sqlite</button>
+      <button id="lab-db-export" type="button" class="mini" data-i18n="exportSqlite">导出 .sqlite</button>
+      <button id="lab-db-import" type="button" class="mini" data-i18n="importSqlite">导入 .sqlite</button>
       <input id="lab-db-import-input" type="file" accept=".sqlite,.db,application/vnd.sqlite3" hidden>
     </span>
   </div>
   <div class="lab-layout">
-    <section class="lab-code-wrap" aria-label="代码编辑器">
+    <section class="lab-code-wrap" aria-label="代码编辑器" data-i18n-aria="codeEditorAria">
       <pre id="lab-lines" aria-hidden="true">1</pre>
-      <textarea id="lab-code" spellcheck="false" aria-label="实验代码"></textarea>
+      <textarea id="lab-code" spellcheck="false" aria-label="实验代码" data-i18n-aria="labCodeAria"></textarea>
     </section>
     <aside class="lab-side">
-      <h2>输出</h2>
+      <h2 data-i18n="output">输出</h2>
       <div id="lab-output" class="lab-output" aria-live="polite"></div>
-      <h2>运行记录</h2>
+      <h2 data-i18n="runHistory">运行记录</h2>
       <div id="lab-runs"></div>
     </aside>
   </div>
@@ -262,38 +262,38 @@
 
 <main id="data" class="page" hidden>
   <section class="library-head"><h1 data-i18n="dataTitle">数据</h1></section>
-  <p class="stats">全部数据只在这台设备的这个浏览器里。换电脑或清浏览器前，先导出备份。</p>
+  <p class="stats" data-i18n="dataHint">全部数据只在这台设备的这个浏览器里。换电脑或清浏览器前，先导出备份。</p>
   <section id="data-overview" class="data-overview"></section>
   <section class="data-actions">
-    <h2>全量备份（换电脑恢复用）</h2>
-    <p class="muted">书籍 PDF、笔记、批注、导图（含历史版本）、实验（含 SQL 库）打包成一个 zip。想把带批注的 PDF 发给别人看，去书架或阅读页用「导出批注版」，那是另一个文件。</p>
+    <h2 data-i18n="backupTitle">全量备份（换电脑恢复用）</h2>
+    <p class="muted" data-i18n="backupHint">书籍 PDF、笔记、批注、导图（含历史版本）、实验（含 SQL 库）打包成一个 zip。想把带批注的 PDF 发给别人看，去书架或阅读页用「导出批注版」，那是另一个文件。</p>
     <div class="sel-row">
       <button id="data-export" type="button" class="primary-btn">导出全量备份</button>
-      <button id="data-import" type="button" class="ghost-btn">导入备份…</button>
+      <button id="data-import" type="button" class="ghost-btn" data-i18n="importBackup">导入备份…</button>
       <input id="data-import-input" type="file" accept=".zip,application/zip" hidden>
     </div>
     <div id="data-preview" hidden>
       <p id="data-preview-text"></p>
-      <div class="data-strategies" role="radiogroup" aria-label="导入冲突策略">
-        <label><input type="radio" name="data-strategy" value="merge" checked> 合并（冲突以备份为准）</label>
-        <label><input type="radio" name="data-strategy" value="skip"> 跳过冲突（保留本地）</label>
-        <label><input type="radio" name="data-strategy" value="replace"> 全部替换（先清空本地）</label>
+      <div class="data-strategies" role="radiogroup" aria-label="导入冲突策略" data-i18n-aria="strategyAria">
+        <label><input type="radio" name="data-strategy" value="merge" checked> <span data-i18n="strategyMergeLabel">合并（冲突以备份为准）</span></label>
+        <label><input type="radio" name="data-strategy" value="skip"> <span data-i18n="strategySkipLabel">跳过冲突（保留本地）</span></label>
+        <label><input type="radio" name="data-strategy" value="replace"> <span data-i18n="strategyReplaceLabel">全部替换（先清空本地）</span></label>
       </div>
       <p id="data-plan-text" class="muted"></p>
       <div class="sel-row">
         <button id="data-import-apply" type="button" class="primary-btn">确认导入</button>
-        <button id="data-import-cancel" type="button" class="ghost-btn">取消</button>
+        <button id="data-import-cancel" type="button" class="ghost-btn" data-i18n="cancel">取消</button>
       </div>
     </div>
     <p id="data-status" class="muted" aria-live="polite"></p>
   </section>
   <section class="data-actions">
-    <h2>旧数据怎么接进来</h2>
-    <p class="muted">旧版的书籍、笔记、导图在 PostgreSQL 与 MinIO 里。把 MinIO 里的 PDF 取出来在书架重新导入，笔记导出成 Markdown 粘回每本书的笔记，导图导出 JSON 在导图页导入。详细步骤见仓库 README「旧数据迁移」一节。</p>
+    <h2 data-i18n="oldDataTitle">旧数据怎么接进来</h2>
+    <p class="muted" data-i18n="oldDataHint">旧版的书籍、笔记、导图在 PostgreSQL 与 MinIO 里。把 MinIO 里的 PDF 取出来在书架重新导入，笔记导出成 Markdown 粘回每本书的笔记，导图导出 JSON 在导图页导入。详细步骤见仓库 README「旧数据迁移」一节。</p>
   </section>
 </main>
 
-<footer class="footer">LiveBook · 纯静态工作台，内容来自仓库 <code>docs/</code></footer>
+<footer class="footer"><span data-i18n="footerText">LiveBook · 纯静态工作台，内容来自仓库 </span><code>docs/</code></footer>
 <script src="./i18n.js" defer></script>
 <script src="./app.js" defer></script>
 <script src="./library.js" defer></script>

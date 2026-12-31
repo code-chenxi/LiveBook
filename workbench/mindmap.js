@@ -108,7 +108,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = MindmapCor
 if (typeof document !== "undefined") (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtDate = (t) => t ? new Date(t).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
+  const fmtDate = (v) => v ? new Date(v).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  const quoteBook = (title) => (window.LiveBookI18N && window.LiveBookI18N.lang === "en" ? "“" + title + "”" : "《" + title + "》");
   const C = MindmapCore;
 
   let dbp = null;
@@ -175,24 +178,24 @@ if (typeof document !== "undefined") (() => {
       <article class="map-card">
         <a class="map-card-main" href="#/mindmap/${m.id}">
           <span class="map-card-title">${esc(m.title)}</span>
-          <span class="map-card-meta">${C.count(m.root)} 个节点 · ${fmtDate(m.updatedAt)}${m.bookTitle ? ` · 《${esc(m.bookTitle)}》` : ""}</span>
+          <span class="map-card-meta">${esc(t("nodeCount", C.count(m.root)))} · ${fmtDate(m.updatedAt)}${m.bookTitle ? ` · ${esc(quoteBook(m.bookTitle))}` : ""}</span>
         </a>
         <div class="map-card-actions">
-          <button type="button" class="mini" data-rename="${m.id}">重命名</button>
-          <button type="button" class="mini" data-export="${m.id}">导出</button>
-          <button type="button" class="mini" data-del-map="${m.id}">删除</button>
+          <button type="button" class="mini" data-rename="${m.id}">${t("rename")}</button>
+          <button type="button" class="mini" data-export="${m.id}">${t("export")}</button>
+          <button type="button" class="mini" data-del-map="${m.id}">${t("delete")}</button>
         </div>
       </article>`).join("");
     const byId = (id) => maps.find((m) => m.id === id);
     $("#map-grid").querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
       const m = byId(b.dataset.rename);
-      const title = prompt("导图名称", m.title);
+      const title = prompt(t("mapNamePrompt"), m.title);
       if (title && title.trim()) { m.title = title.trim(); m.updatedAt = Date.now(); await put("maps", m); renderList(); }
     }));
     $("#map-grid").querySelectorAll("[data-export]").forEach((b) => b.addEventListener("click", () => exportMap(byId(b.dataset.export))));
     $("#map-grid").querySelectorAll("[data-del-map]").forEach((b) => b.addEventListener("click", async () => {
       const m = byId(b.dataset.delMap);
-      if (!confirm(`删除导图「${m.title}」？历史版本会一起删掉。`)) return;
+      if (!confirm(t("deleteMapConfirm", m.title))) return;
       await del("maps", m.id);
       for (const v of await versionsOf(m.id)) await del("versions", v.id);
       renderList();
@@ -202,7 +205,7 @@ if (typeof document !== "undefined") (() => {
     const data = { app: "livebook-mindmap", version: 1, title: m.title, bookTitle: m.bookTitle || "", root: m.root, exportedAt: new Date().toISOString() };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    a.download = `${m.title || "思维导图"}.json`;
+    a.download = `${m.title || t("mapFileFallback")}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -210,13 +213,13 @@ if (typeof document !== "undefined") (() => {
     try {
       const data = JSON.parse(await file.text());
       const root = C.validateTree(data.root || data);
-      if (!root) throw new Error("文件里没有合法的导图节点树");
+      if (!root) throw new Error(t("noValidTree"));
       const now = Date.now();
-      const m = { id: C.uid(), title: String(data.title || file.name.replace(/\.json$/i, "") || "导入的导图"),
+      const m = { id: C.uid(), title: String(data.title || file.name.replace(/\.json$/i, "") || t("importedMap")),
         bookId: "", bookTitle: String(data.bookTitle || ""), root, createdAt: now, updatedAt: now };
       await put("maps", m);
       location.hash = `#/mindmap/${m.id}`;
-    } catch (e) { alert("导入失败：" + e.message); }
+    } catch (e) { alert(t("importFailed", e.message)); }
   }
 
   /* ---------- 编辑器 ---------- */
@@ -225,25 +228,30 @@ if (typeof document !== "undefined") (() => {
   let view = { x: 60, y: 40, k: 1 };
   let saveTimer = null, lastSnapshot = 0;
 
+  async function renderBookOptions() {
+    if (!cur) return;
+    const books = await libraryBooks();
+    $("#map-book").innerHTML = `<option value="">${t("noLinkBook")}</option>` +
+      books.map((b) => `<option value="${b.id}" ${b.id === cur.bookId ? "selected" : ""}>${esc(quoteBook(b.title))}</option>`).join("");
+  }
   async function openMap(id) {
     cur = await get("maps", id);
-    if (!cur) { $("#map-title").textContent = "这张导图不存在"; return; }
+    if (!cur) { $("#map-title").textContent = t("mapNotFound"); return; }
     selected = cur.root.id;
     $("#map-title").textContent = cur.title;
-    const books = await libraryBooks();
-    $("#map-book").innerHTML = `<option value="">不关联书籍</option>` +
-      books.map((b) => `<option value="${b.id}" ${b.id === cur.bookId ? "selected" : ""}>《${esc(b.title)}》</option>`).join("");
+    document.title = cur.title + " · LiveBook";
+    await renderBookOptions();
     render();
     fit();
     renderVersions();
   }
   function scheduleSave(snapshot) {
     clearTimeout(saveTimer);
-    $("#map-status").textContent = "保存中…";
+    $("#map-status").textContent = t("saving");
     saveTimer = setTimeout(async () => {
       cur.updatedAt = Date.now();
       await put("maps", cur);
-      $("#map-status").textContent = "已保存到本地";
+      $("#map-status").textContent = t("savedLocal");
       if (snapshot && Date.now() - lastSnapshot > 60000) await snapshotNow();
     }, 400);
   }
@@ -259,13 +267,13 @@ if (typeof document !== "undefined") (() => {
     const list = await versionsOf(cur.id);
     $("#version-list").innerHTML = list.length ? list.map((v) => `
       <div class="version-row">
-        <span>${fmtDate(v.createdAt)}${v.label ? ` · ${esc(v.label)}` : ""} · ${C.count(v.root)} 个节点</span>
-        <button type="button" class="mini" data-restore="${v.id}">恢复</button>
-      </div>`).join("") : "<p class='muted'>还没有历史版本，编辑后自动留快照，也可手动保存。</p>";
+        <span>${fmtDate(v.createdAt)}${v.label ? ` · ${esc(v.label)}` : ""} · ${esc(t("nodeCount", C.count(v.root)))}</span>
+        <button type="button" class="mini" data-restore="${v.id}">${t("restore")}</button>
+      </div>`).join("") : `<p class="muted">${t("noVersions")}</p>`;
     $("#version-list").querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
       const v = list.find((x) => x.id === b.dataset.restore);
-      if (!confirm(`恢复到 ${fmtDate(v.createdAt)} 的版本？当前内容会先存为一个版本。`)) return;
-      await snapshotNow("恢复前");
+      if (!confirm(t("restoreConfirm", fmtDate(v.createdAt)))) return;
+      await snapshotNow(t("beforeRestore"));
       cur.root = JSON.parse(JSON.stringify(v.root));
       cur.title = v.title;
       $("#map-title").textContent = cur.title;
@@ -299,9 +307,10 @@ if (typeof document !== "undefined") (() => {
         ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;background:${branch};border-color:${branch}`
         : `left:${p.x}px;top:${p.y}px;width:${p.w}px;--branch:${branch}`;
       nodes += `<div class="mm-node${tier}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
+        tabindex="0" role="treeitem" aria-selected="${n.id === selected}" aria-label="${esc(n.text)}"
         style="${nodeStyle}" title="${esc(n.text)}">
         <span class="mm-text">${esc(n.text)}</span>
-        ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? "展开" : "折叠"}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
+        ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!n.collapsed}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
       </div>`;
     };
     walk(cur.root, "#18181b");
@@ -356,11 +365,11 @@ if (typeof document !== "undefined") (() => {
     input.addEventListener("pointerdown", (e) => e.stopPropagation());
   }
   function addChild() {
-    const node = C.addChild(cur.root, selected);
+    const node = C.addChild(cur.root, selected, t("newNode"));
     if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
   }
   function addSibling() {
-    const node = C.addSibling(cur.root, selected);
+    const node = C.addSibling(cur.root, selected, t("newNode"));
     if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
     else addChild();
   }
@@ -449,8 +458,8 @@ if (typeof document !== "undefined") (() => {
   function bind() {
     $("#map-new").addEventListener("click", async () => {
       const now = Date.now();
-      const m = { id: C.uid(), title: "未命名导图", bookId: "", bookTitle: "",
-        root: { id: C.uid(), text: "中心主题", collapsed: false, children: [C.createNode("分支一"), C.createNode("分支二")] },
+      const m = { id: C.uid(), title: t("untitledMap"), bookId: "", bookTitle: "",
+        root: { id: C.uid(), text: t("centerTopic"), collapsed: false, children: [C.createNode(t("branchOne")), C.createNode(t("branchTwo"))] },
         createdAt: now, updatedAt: now };
       await put("maps", m);
       location.hash = `#/mindmap/${m.id}`;
@@ -459,12 +468,13 @@ if (typeof document !== "undefined") (() => {
     $("#map-import").addEventListener("click", () => input.click());
     input.addEventListener("change", () => { if (input.files[0]) importMap(input.files[0]); input.value = ""; });
     $("#map-rename").addEventListener("click", async () => {
-      const title = prompt("导图名称", cur.title);
+      if (!cur) return;
+      const title = prompt(t("mapNamePrompt"), cur.title);
       if (title && title.trim()) { cur.title = title.trim(); $("#map-title").textContent = cur.title; scheduleSave(false); }
     });
     $("#map-book").addEventListener("change", async (e) => {
       cur.bookId = e.target.value;
-      cur.bookTitle = e.target.selectedOptions[0].textContent.replace(/^《|》$/g, "");
+      cur.bookTitle = e.target.selectedOptions[0].textContent.replace(/^[《“]|[》”]$/g, "");
       if (!cur.bookId) cur.bookTitle = "";
       scheduleSave(false);
     });
@@ -475,8 +485,12 @@ if (typeof document !== "undefined") (() => {
     $("#map-zoom-in").addEventListener("click", () => { view.k = Math.min(2.2, view.k * 1.15); render(); });
     $("#map-zoom-out").addEventListener("click", () => { view.k = Math.max(0.25, view.k * 0.87); render(); });
     $("#map-export").addEventListener("click", () => exportMap(cur));
-    $("#map-snapshot").addEventListener("click", async () => { await snapshotNow("手动保存"); $("#map-status").textContent = "版本已保存"; });
-    $("#map-history").addEventListener("click", () => { $("#history-panel").hidden = !$("#history-panel").hidden; });
+    $("#map-snapshot").addEventListener("click", async () => { if (!cur) return; await snapshotNow(t("manualSave")); $("#map-status").textContent = t("versionSaved"); });
+    $("#map-history").addEventListener("click", () => {
+      const panel = $("#history-panel");
+      panel.hidden = !panel.hidden;
+      $("#map-history").setAttribute("aria-pressed", panel.hidden ? "false" : "true");
+    });
     bindStage();
   }
 
@@ -491,9 +505,26 @@ if (typeof document !== "undefined") (() => {
     $("#mindmaps").hidden = viewName !== "list";
     $("#map-editor").hidden = viewName !== "editor";
     document.querySelectorAll(".topnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === "mindmap"));
-    if (viewName === "list") { document.title = "思维导图 · LiveBook"; renderList(); }
-    if (viewName === "editor") openMap(mapId).catch((e) => { $("#map-title").textContent = e.message; });
+    if (viewName === "list") {
+      document.title = t("mindmapsTitle") + " · LiveBook";
+      renderList().catch((e) => { $("#map-empty").hidden = false; $("#map-empty").textContent = t("listLoadFailed", e.message); });
+    }
+    if (viewName === "editor") {
+      $("#map-title").textContent = t("loading");
+      openMap(mapId).catch((e) => { $("#map-title").textContent = t("listLoadFailed", e.message); });
+    }
   }
+  document.addEventListener("livebook-lang", () => {
+    if (!$("#mindmaps").hidden) {
+      document.title = t("mindmapsTitle") + " · LiveBook";
+      renderList().catch(() => {});
+    }
+    if (!$("#map-editor").hidden && cur) {
+      renderBookOptions().catch(() => {});
+      renderVersions().catch(() => {});
+      if (!document.querySelector(".mm-edit")) render(); // 编辑节点中不打断输入
+    }
+  });
   bind();
   window.LiveBookMindmap = { show };
 })();

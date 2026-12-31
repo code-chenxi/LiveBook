@@ -707,3 +707,55 @@ body.reading .footer { display: none; }
   background: var(--bg); max-height: calc(100% - 96px);
 }
 @media (max-width: 900px) { .map-hint { display: none; } .map-zoom { bottom: 68px; } }
+
+/* ============================================================
+   持续迭代第一批自查修复：移动端溢出 / 深色对比 / 无障碍细节
+   ============================================================ */
+/* 阅读器与导图编辑器改为纵向 flex：工具栏换行多高，阅读区就让多少，
+   不再按固定 46/82px 猜高度（移动端工具栏换行后此前会溢出/留白） */
+.book-reader { display: flex; flex-direction: column; height: calc(100dvh - 51px); }
+.book-reader .reader-toolbar { flex: none; }
+.reader-layout { flex: 1; min-height: 0; height: auto; }
+.map-editor { display: flex; flex-direction: column; height: calc(100dvh - 51px); }
+.map-editor .reader-toolbar { flex: none; flex-wrap: wrap; }
+.map-layout { flex: 1; min-height: 0; }
+.map-stage { height: 100%; }
+/* 顶栏窄屏：导航横向滚动而不是把语言/主题按钮挤出屏幕 */
+.topnav { overflow-x: auto; scrollbar-width: none; }
+.topnav::-webkit-scrollbar { display: none; }
+.topnav a { white-space: nowrap; }
+.brand { flex: none; }
+@media (max-width: 560px) {
+  .topbar { gap: 8px; padding: 8px 12px; }
+  .brand span:nth-child(2) { display: none; } /* 窄屏只留 L 标记，给导航让位 */
+  .reader-toolbar { padding: 6px 10px; gap: 8px; }
+  .reader-tools { justify-content: flex-start; }
+  .library-head { gap: 10px; }
+  .head-actions { flex-wrap: wrap; }
+  .doc-head { flex-wrap: wrap; gap: 4px 12px; }
+  .doc-date { margin-left: 0; }
+  .data-row { flex-wrap: wrap; gap: 2px 16px; }
+  .data-row span:last-child { text-align: left; }
+  .sel-tools, .anno-pop { max-width: calc(100vw - 16px); }
+  .anno-pop { width: min(320px, calc(100vw - 16px)); }
+  .history-panel { width: min(280px, calc(100vw - 32px)); }
+  #map-book, #lab-book { max-width: 150px; }
+  .map-actions { left: 12px; right: 12px; transform: none; }
+}
+/* 深色下成功/失败/危险色对比不足，提亮 */
+[data-theme="dark"] .lab-ok { color: #4ade80; }
+[data-theme="dark"] .lab-fail, [data-theme="dark"] .book-menu button.danger { color: #f87171; }
+[data-theme="dark"] .annotation-type.t-highlight { color: #fbbf24; }
+[data-theme="dark"] .annotation-type.t-favorite { color: #f472b6; }
+::placeholder { color: var(--muted); opacity: .85; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+.lab-run-btn:disabled { cursor: wait; }
+.mm-node:focus-visible { outline: 2px solid var(--branch, var(--accent)); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+/* 移动端阅读侧栏贴阅读区上下沿，不再猜工具栏高度 */
+@media (max-width: 820px) {
+  .reader-layout { position: relative; }
+  .reader-side { position: absolute; top: 0; bottom: 0; }
+}
