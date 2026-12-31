@@ -80,10 +80,15 @@ const LB = typeof document !== "undefined" ? (() => {
   const C = LibraryCore;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
-  const fmtDate = (t) => t ? new Date(t).toLocaleDateString("zh-CN") : "—";
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const displayTitle = (b) => C.pickTitle(b.title, b.fileName);
-  const t = (k, a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, a) : k);
+  const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
+  const fmtDate = (v) => v ? new Date(v).toLocaleDateString(locale()) : "—";
+  /* pickTitle 的中文兜底是存量哨兵值，显示时按当前语言呈现 */
+  const displayTitle = (b) => {
+    const title = C.pickTitle(b.title, b.fileName);
+    return title === "未命名书籍" ? t("untitledBook") : title;
+  };
 
   /* ---------- IndexedDB ---------- */
   let dbp = null;
@@ -134,7 +139,7 @@ const LB = typeof document !== "undefined" ? (() => {
       const s = document.createElement("script");
       s.src = src;
       s.onload = () => res(window[globalName]);
-      s.onerror = () => rej(new Error(errMsg));
+      s.onerror = () => { delete scriptCache[src]; s.remove(); rej(new Error(errMsg)); };
       document.head.appendChild(s);
     });
     return scriptCache[src];
@@ -142,24 +147,27 @@ const LB = typeof document !== "undefined" ? (() => {
   async function pdfjs() {
     const lib = await loadScript(
       "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-      "pdfjsLib", "pdf.js 加载失败，请检查网络（阅读器需要联网加载 pdf.js）");
+      "pdfjsLib", t("pdfjsLoadFailed"));
     lib.GlobalWorkerOptions.workerSrc =
       "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
     return lib;
   }
   const tesseractLib = () => loadScript(
     "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js",
-    "Tesseract", "OCR 引擎加载失败，请检查网络（离线时 OCR 不可用）");
+    "Tesseract", t("ocrLoadFailed"));
   const pdfLib = () => loadScript(
     "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js",
-    "PDFLib", "pdf-lib 加载失败，请检查网络（导出批注版需要联网加载）");
+    "PDFLib", t("pdfLibLoadFailed"));
 
   /* ---------- 书架 ---------- */
   async function importFiles(files) {
     const list = [...files].filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
-    if (!list.length) { alert("请选择 PDF 文件"); return; }
-    const lib = await pdfjs();
+    if (!list.length) { alert(t("choosePdf")); return; }
+    let lib;
+    try { lib = await pdfjs(); } catch (e) { alert(t("importPdfFailed", e.message)); return; }
+    const failed = [];
     for (const file of list) {
+      try {
       const buf = await file.arrayBuffer();
       const doc = await lib.getDocument({ data: buf.slice(0) }).promise;
       let metaTitle = "";
@@ -179,7 +187,9 @@ const LB = typeof document !== "undefined" ? (() => {
         pages: doc.numPages, size: file.size, cover,
         addedAt: Date.now(), lastReadAt: 0, progressPage: 1 });
       await doc.destroy();
+      } catch (e) { failed.push(file.name + "：" + e.message); }
     }
+    if (failed.length) alert(t("importPdfFailed", failed.join("\n")));
     renderLibrary();
   }
 
@@ -196,7 +206,7 @@ const LB = typeof document !== "undefined" ? (() => {
       const title = displayTitle(b);
       return `
       <article class="book-card">
-        <a class="book-cover" href="#/book/${b.id}" aria-label="继续阅读《${esc(title)}》">
+        <a class="book-cover" href="#/book/${b.id}" aria-label="${esc(t(p.started ? "continueReadingTitle" : "startReadingTitle", title))}">
           ${b.cover ? `<img alt="" src="${b.cover}">` : `<span class="book-cover-fallback">${esc(title.slice(0, 1))}</span>`}
           <span class="book-continue">${p.started ? `${t("continueReading")} · ${p.page}` : t("startReading")}</span>
           ${p.started ? `<span class="cover-progress"><span style="width:${p.pct}%"></span></span>` : ""}
@@ -207,10 +217,10 @@ const LB = typeof document !== "undefined" ? (() => {
           <p>${p.started ? `${t("lastRead")} ${fmtDate(b.lastReadAt)}` : t("unread")}</p>
         </div>
         <div class="book-menu-wrap">
-          <button type="button" class="icon-btn" data-menu="${b.id}" aria-label="书籍菜单" aria-haspopup="menu">⋯</button>
+          <button type="button" class="icon-btn" data-menu="${b.id}" aria-label="${t("bookMenu")}" aria-haspopup="menu" aria-expanded="false">⋯</button>
           <div class="book-menu" data-menu-for="${b.id}" hidden role="menu">
             <button type="button" data-rename="${b.id}">${t("rename")}</button>
-            <button type="button" data-export-annotated="${b.id}">导出批注版 PDF</button>
+            <button type="button" data-export-annotated="${b.id}">${t("exportAnnotatedPdf")}</button>
             <button type="button" class="danger" data-del="${b.id}">${t("delete")}</button>
           </div>
         </div>
@@ -223,13 +233,14 @@ const LB = typeof document !== "undefined" ? (() => {
         e.stopPropagation();
         const menu = document.querySelector(`[data-menu-for="${btn.dataset.menu}"]`);
         const wasHidden = menu.hidden;
-        document.querySelectorAll(".book-menu").forEach((m) => { m.hidden = true; });
+        closeBookMenus();
         menu.hidden = !wasHidden;
+        btn.setAttribute("aria-expanded", menu.hidden ? "false" : "true");
       }));
     $("#book-grid").querySelectorAll("[data-rename]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         const book = byId(btn.dataset.rename);
-        const title = prompt("书名", displayTitle(book));
+        const title = prompt(t("bookNamePrompt"), displayTitle(book));
         if (title && title.trim()) { book.title = title.trim(); await put("books", book); renderLibrary(); }
       }));
     $("#book-grid").querySelectorAll("[data-export-annotated]").forEach((btn) =>
@@ -238,14 +249,18 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#book-grid").querySelectorAll("[data-del]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         const book = byId(btn.dataset.del);
-        if (!confirm(`删除《${displayTitle(book)}》？PDF、笔记和批注都会一起删掉。`)) return;
+        if (!confirm(t("deleteBookConfirm", displayTitle(book)))) return;
         await del("books", book.id); await del("files", book.id); await del("notes", book.id);
         for (const a of await annotationsOf(book.id)) await del("annotations", a.id);
         renderLibrary();
       }));
   }
-  document.addEventListener("click", () =>
-    document.querySelectorAll(".book-menu").forEach((m) => { m.hidden = true; }));
+  function closeBookMenus() {
+    document.querySelectorAll(".book-menu").forEach((m) => { m.hidden = true; });
+    document.querySelectorAll("[data-menu]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  }
+  document.addEventListener("click", closeBookMenus);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBookMenus(); });
 
   /* ---------- 阅读器 ---------- */
   let cur = null; // {book, doc, page, scale, mode, rendering, pending, annotations, hasText}
@@ -258,6 +273,8 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#notes-panel").hidden = !ui.notes;
     $("#toggle-outline").classList.toggle("active", ui.outline);
     $("#toggle-notes").classList.toggle("active", ui.notes);
+    $("#toggle-outline").setAttribute("aria-pressed", ui.outline ? "true" : "false");
+    $("#toggle-notes").setAttribute("aria-pressed", ui.notes ? "true" : "false");
     localStorage.setItem("livebook-reader-outline", ui.outline ? "1" : "0");
     localStorage.setItem("livebook-reader-notes", ui.notes ? "1" : "0");
     if (cur && (cur.mode === "width" || cur.mode === "height")) requestAnimationFrame(() => renderPage());
@@ -266,7 +283,7 @@ const LB = typeof document !== "undefined" ? (() => {
   async function openBook(id) {
     const book = await get("books", id);
     const fileRec = await get("files", id);
-    if (!book || !fileRec) { $("#book-title").textContent = "这本书不在书架里"; return; }
+    if (!book || !fileRec) { $("#book-title").textContent = t("bookNotFound"); return; }
     const lib = await pdfjs();
     const buf = await fileRec.blob.arrayBuffer();
     const doc = await lib.getDocument({ data: buf }).promise;
@@ -296,7 +313,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const box = $("#outline");
     try {
       const outline = await cur.doc.getOutline();
-      if (!outline || !outline.length) { box.innerHTML = "<p class='muted'>这本书没有目录</p>"; return; }
+      if (!outline || !outline.length) { box.innerHTML = `<p class="muted">${t("noOutline")}</p>`; return; }
       const flat = [];
       const walk = (items, depth) => items.forEach((it) => { flat.push({ ...it, depth }); if (it.items) walk(it.items, depth + 1); });
       walk(outline, 0);
@@ -309,7 +326,7 @@ const LB = typeof document !== "undefined" ? (() => {
           if (target) gotoPage((await cur.doc.getPageIndex(target[0])) + 1);
           if (window.innerWidth <= 820) { ui.outline = false; applyPanels(); }
         }));
-    } catch (_) { box.innerHTML = "<p class='muted'>目录读取失败</p>"; }
+    } catch (_) { box.innerHTML = `<p class="muted">${t("outlineFailed")}</p>`; }
   }
 
   function saveProgress() {
@@ -322,8 +339,10 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#page-input").value = cur.page;
     $("#page-pct").textContent = Math.round((cur.page / cur.doc.numPages) * 100) + "%";
     $("#zoom-pct").textContent = C.scaleToPercent(cur.scale) + "%";
-    document.querySelectorAll("[data-fit]").forEach((b) =>
-      b.classList.toggle("active", b.dataset.fit === cur.mode));
+    document.querySelectorAll("[data-fit]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.fit === cur.mode);
+      b.setAttribute("aria-pressed", b.dataset.fit === cur.mode ? "true" : "false");
+    });
   }
 
   function wrapHtml(page) {
@@ -345,7 +364,7 @@ const LB = typeof document !== "undefined" ? (() => {
     cur.rendered.clear();
     if (cur.readMode === "scroll") {
       stage.innerHTML = Array.from({ length: cur.doc.numPages }, (_, i) => wrapHtml(i + 1)).join("") +
-        '<p id="scan-hint" class="scan-hint" hidden></p>';
+        `<p id="scan-hint" class="scan-hint" hidden>${t("scanHint")}</p>`;
       sizePlaceholders();
       cur.observer = new IntersectionObserver((entries) => {
         for (const e of entries) if (e.isIntersecting) renderInto(+e.target.dataset.page);
@@ -353,7 +372,7 @@ const LB = typeof document !== "undefined" ? (() => {
       stage.querySelectorAll(".page-wrap").forEach((w) => cur.observer.observe(w));
     } else {
       stage.innerHTML = wrapHtml(cur.page) +
-        '<p id="scan-hint" class="scan-hint" hidden>扫描版无文字层，不能划线；点「提取文字」走 OCR。</p>';
+        `<p id="scan-hint" class="scan-hint" hidden>${t("scanHint")}</p>`;
     }
   }
   function sizePlaceholders() {
@@ -432,8 +451,11 @@ const LB = typeof document !== "undefined" ? (() => {
     }
   }
   function updateReadModeUi() {
-    document.querySelectorAll("[data-readmode]").forEach((b) =>
-      b.classList.toggle("active", b.dataset.readmode === (cur ? cur.readMode : "single")));
+    document.querySelectorAll("[data-readmode]").forEach((b) => {
+      const active = b.dataset.readmode === (cur ? cur.readMode : "single");
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
   }
   function setReadMode(mode) {
     if (!cur || cur.readMode === mode) return;
@@ -525,14 +547,14 @@ const LB = typeof document !== "undefined" ? (() => {
       return `
       <div class="annotation ${a.page === cur.page ? "current" : ""}" data-anno="${a.id}">
         <button type="button" class="annotation-main" data-goto-anno="${a.id}">
-          <span class="annotation-page">第 ${a.page} 页${legacy ? " · 旧批注" : ""}</span>
+          <span class="annotation-page">${esc(t("annoPage", a.page))}${legacy ? " · " + t("legacyAnno") : ""}</span>
           ${legacy ? "" : `<span class="anno-dot" style="background:${color.css}"></span>`}
           <span class="annotation-quote">${esc(a.quote || a.text || "")}</span>
           ${a.comment ? `<span class="annotation-text">${esc(a.comment)}</span>` : ""}
         </button>
-        <button type="button" class="mini" data-del-annotation="${a.id}">删除</button>
+        <button type="button" class="mini" data-del-annotation="${a.id}">${t("delete")}</button>
       </div>`;
-    }).join("") : "<p class='muted'>还没有批注。在正文里选中文字，就能高亮、划线、写评论。</p>";
+    }).join("") : `<p class="muted">${t("noAnnotations")}</p>`;
     $("#annotation-list").querySelectorAll("[data-goto-anno]").forEach((b) =>
       b.addEventListener("click", () => {
         const a = cur.annotations.find((x) => x.id === b.dataset.gotoAnno);
@@ -565,24 +587,24 @@ const LB = typeof document !== "undefined" ? (() => {
     panel.hidden = false;
     const status = $("#ocr-status"), out = $("#ocr-text");
     out.value = "";
-    status.textContent = "正在提取本页文字…";
+    status.textContent = t("extractWorking");
     try {
       const page = await cur.doc.getPage(cur.page);
       const text = C.textItemsToText((await page.getTextContent()).items);
       if (text.replace(/\s/g, "").length >= 20) {
         out.value = text;
-        status.textContent = `第 ${cur.page} 页文字层提取完成，可复制或存入笔记。`;
+        status.textContent = t("extractDone", cur.page);
         return;
       }
-      status.textContent = "本页没有文字层（扫描版），改用 OCR 识别。首次要下载中文语言包，可能要等一两分钟，之后会快些。";
+      status.textContent = t("ocrNoTextLayer");
       const Tesseract = await tesseractLib();
       if (!ocrWorker) {
         ocrWorker = await Tesseract.createWorker("chi_sim+eng", 1, {
           logger: (m) => {
             if (m.status === "recognizing text")
-              status.textContent = `OCR 识别中… ${Math.round(m.progress * 100)}%（扫描页识别慢，准确率有限）`;
+              status.textContent = t("ocrRecognizing", Math.round(m.progress * 100));
             else if (m.status && m.progress != null)
-              status.textContent = `OCR 准备中：${m.status} ${Math.round(m.progress * 100)}%`;
+              status.textContent = t("ocrPreparing", m.status, Math.round(m.progress * 100));
           },
         });
       }
@@ -592,18 +614,16 @@ const LB = typeof document !== "undefined" ? (() => {
       await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
       const { data } = await ocrWorker.recognize(c);
       out.value = (data.text || "").trim();
-      status.textContent = out.value
-        ? `第 ${cur.page} 页 OCR 完成。扫描页识别准确率有限，存入笔记前请核对；无文字层时不能划线批注。`
-        : "OCR 没识别出文字，这页可能太模糊或没有文字。";
+      status.textContent = out.value ? t("ocrDone", cur.page) : t("ocrNoResult");
     } catch (e) {
-      status.textContent = "提取失败：" + e.message;
+      status.textContent = t("extractFailed", e.message);
     }
   }
 
   /* ---------- 导出批注版 PDF ---------- */
   async function exportAnnotatedPdf(book) {
     const fileRec = await get("files", book.id);
-    if (!fileRec) throw new Error("这本书的 PDF 文件不在本地");
+    if (!fileRec) throw new Error(t("pdfMissing"));
     const annotations = (await annotationsOf(book.id)).filter((a) => a.rects && a.rects.length);
     const { PDFDocument, rgb, PDFName, PDFHexString } = await pdfLib();
     const doc = await PDFDocument.load(await fileRec.blob.arrayBuffer());
@@ -640,7 +660,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const bytes = await doc.save();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-    a.download = `${displayTitle(book)}-批注版.pdf`;
+    a.download = `${displayTitle(book)}-${t("annotatedSuffix")}.pdf`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
@@ -650,21 +670,21 @@ const LB = typeof document !== "undefined" ? (() => {
   async function loadNote() {
     const rec = await get("notes", cur.book.id);
     $("#note-editor").value = rec ? rec.text : "";
-    $("#note-status").textContent = rec ? "已保存到本地" : "";
+    $("#note-status").textContent = rec ? t("savedLocal") : "";
     renderNotePreview();
   }
   function renderNotePreview() {
     const md = $("#note-editor").value;
     $("#note-preview").innerHTML = md.trim()
       ? window.LiveBookRenderMarkdown(md).html
-      : "<p class='muted'>还没有笔记，在编辑框里写 Markdown。</p>";
+      : `<p class="muted">${t("noNote")}</p>`;
   }
   async function appendToNote(text) {
     const editor = $("#note-editor");
-    const stamp = `\n\n> 第 ${cur.page} 页\n\n${text}\n`;
+    const stamp = `\n\n> ${t("notePageStamp", cur.page)}\n\n${text}\n`;
     editor.value = (editor.value || "") + stamp;
     await put("notes", { bookId: cur.book.id, text: editor.value, updatedAt: Date.now() });
-    $("#note-status").textContent = "已保存到本地";
+    $("#note-status").textContent = t("savedLocal");
     renderNotePreview();
   }
 
@@ -694,14 +714,16 @@ const LB = typeof document !== "undefined" ? (() => {
     });
     $("#ocr-close").addEventListener("click", () => { $("#ocr-panel").hidden = true; });
     $("#ocr-copy").addEventListener("click", async () => {
-      await navigator.clipboard.writeText($("#ocr-text").value);
-      $("#ocr-status").textContent = "已复制。";
+      try {
+        await navigator.clipboard.writeText($("#ocr-text").value);
+        $("#ocr-status").textContent = t("copied");
+      } catch (e) { $("#ocr-status").textContent = t("copyFailed", e.message); }
     });
     $("#ocr-to-note").addEventListener("click", async () => {
       if (!$("#ocr-text").value.trim()) return;
       await appendToNote($("#ocr-text").value.trim());
       if (!ui.notes) { ui.notes = true; applyPanels(); }
-      $("#ocr-status").textContent = "已存入这本书的笔记。";
+      $("#ocr-status").textContent = t("savedToNote");
     });
 
     document.addEventListener("keydown", (e) => {
@@ -771,7 +793,9 @@ const LB = typeof document !== "undefined" ? (() => {
       b.addEventListener("click", () => addAnnotation("highlight", b.dataset.hlColor, "")));
     $("#sel-underline").addEventListener("click", () => addAnnotation("underline", "yellow", ""));
     $("#sel-copy").addEventListener("click", async () => {
-      if (pendingSelection) await navigator.clipboard.writeText(pendingSelection.quote);
+      try {
+        if (pendingSelection) await navigator.clipboard.writeText(pendingSelection.quote);
+      } catch (e) { alert(t("copyFailed", e.message)); }
       hideSelectionTools();
     });
     $("#sel-comment").addEventListener("click", () => {
@@ -783,16 +807,21 @@ const LB = typeof document !== "undefined" ? (() => {
 
     $("#note-editor").addEventListener("input", () => {
       renderNotePreview();
-      $("#note-status").textContent = "保存中…";
+      $("#note-status").textContent = t("saving");
       clearTimeout(noteTimer);
       noteTimer = setTimeout(async () => {
-        await put("notes", { bookId: cur.book.id, text: $("#note-editor").value, updatedAt: Date.now() });
-        $("#note-status").textContent = "已保存到本地";
+        try {
+          await put("notes", { bookId: cur.book.id, text: $("#note-editor").value, updatedAt: Date.now() });
+          $("#note-status").textContent = t("savedLocal");
+        } catch (e) { $("#note-status").textContent = t("saveFailed", e.message); }
       }, 500);
     });
     document.querySelectorAll("[data-note-tab]").forEach((b) =>
       b.addEventListener("click", () => {
-        document.querySelectorAll("[data-note-tab]").forEach((x) => x.classList.toggle("active", x === b));
+        document.querySelectorAll("[data-note-tab]").forEach((x) => {
+          x.classList.toggle("active", x === b);
+          x.setAttribute("aria-pressed", x === b ? "true" : "false");
+        });
         $("#note-editor").hidden = b.dataset.noteTab !== "edit";
         $("#note-preview").hidden = b.dataset.noteTab !== "preview";
       }));
@@ -811,11 +840,27 @@ const LB = typeof document !== "undefined" ? (() => {
     document.body.classList.toggle("reading", view === "book");
     document.querySelectorAll(".topnav a").forEach((a) =>
       a.classList.toggle("active", a.dataset.nav === (view === "library" || view === "book" ? "library" : "docs")));
-    if (view === "library") { document.title = "书架 · LiveBook"; renderLibrary(); }
-    if (view === "book") openBook(bookId).catch((e) => { $("#book-title").textContent = e.message; });
+    if (view === "library") {
+      document.title = t("navLibrary") + " · LiveBook";
+      renderLibrary().catch((e) => { $("#book-empty").hidden = false; $("#book-empty").textContent = t("listLoadFailed", e.message); });
+    }
+    if (view === "book") {
+      $("#book-title").textContent = t("loading");
+      openBook(bookId).catch((e) => { $("#book-title").textContent = t("listLoadFailed", e.message); });
+    }
   }
   document.addEventListener("livebook-lang", () => {
-    if (!$("#library").hidden) renderLibrary();
+    if (!$("#library").hidden) {
+      document.title = t("navLibrary") + " · LiveBook";
+      renderLibrary().catch(() => {});
+    }
+    if (!$("#book-reader").hidden && cur) {
+      renderAnnotationList();
+      renderNotePreview();
+      renderOutline().catch(() => {});
+      const hint = $("#scan-hint");
+      if (hint) hint.textContent = t("scanHint");
+    }
   });
   bind();
   return { show };

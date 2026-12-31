@@ -64,20 +64,27 @@ const DataCore = (() => {
     return out;
   }
 
+  const DEFAULT_MSGS = { invalidZip: "不是有效的 zip 文件", zipCorrupt: "zip 目录损坏",
+    notBackup: "不是 LiveBook 备份文件（manifest 格式不对）",
+    backupTooNew: "备份版本 {a} 比当前工作台新，请先更新工作台",
+    backupMissing: "备份缺少 {a} 数据" };
+  const fill = (tpl, a) => String(tpl).split("{a}").join(a ?? "");
+
   /* 解析 zip 中央目录 -> [{name, method, data:Uint8Array(原始，未解压)}] */
-  function unzipEntries(bytes) {
+  function unzipEntries(bytes, msgs) {
+    msgs = msgs || DEFAULT_MSGS;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let eocd = -1;
     for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
       if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     }
-    if (eocd < 0) throw new Error("不是有效的 zip 文件");
+    if (eocd < 0) throw new Error(msgs.invalidZip);
     const count = view.getUint16(eocd + 10, true);
     let p = view.getUint32(eocd + 16, true);
     const dec = new TextDecoder();
     const out = [];
     for (let n = 0; n < count; n++) {
-      if (view.getUint32(p, true) !== 0x02014b50) throw new Error("zip 目录损坏");
+      if (view.getUint32(p, true) !== 0x02014b50) throw new Error(msgs.zipCorrupt);
       const method = view.getUint16(p + 10, true);
       const size = view.getUint32(p + 20, true);
       const nameLen = view.getUint16(p + 28, true);
@@ -123,11 +130,12 @@ const DataCore = (() => {
     return { manifest, zip: zipStore(entries) };
   }
 
-  function validateManifest(m) {
-    if (!m || m.format !== FORMAT) throw new Error("不是 LiveBook 备份文件（manifest 格式不对）");
-    if (m.version > VERSION) throw new Error(`备份版本 ${m.version} 比当前工作台新，请先更新工作台`);
+  function validateManifest(m, msgs) {
+    msgs = msgs || DEFAULT_MSGS;
+    if (!m || m.format !== FORMAT) throw new Error(msgs.notBackup);
+    if (m.version > VERSION) throw new Error(fill(msgs.backupTooNew, m.version));
     for (const k of ["books", "notes", "annotations", "maps", "versions", "labs", "runs"])
-      if (!Array.isArray(m[k])) throw new Error(`备份缺少 ${k} 数据`);
+      if (!Array.isArray(m[k])) throw new Error(fill(msgs.backupMissing, k));
     return m;
   }
 
@@ -152,7 +160,7 @@ const DataCore = (() => {
     return plan;
   }
 
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, planImport, FORMAT, VERSION };
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, planImport, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -161,6 +169,10 @@ if (typeof document !== "undefined") (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
+  const coreMsgs = () => ({ invalidZip: t("invalidZip"), zipCorrupt: t("zipCorrupt"),
+    notBackup: t("notBackup"), backupTooNew: t("backupTooNew", "{a}"), backupMissing: t("backupMissing", "{a}") });
   const C = DataCore;
 
   const DBS = {
@@ -210,22 +222,22 @@ if (typeof document !== "undefined") (() => {
     let quota = "";
     try {
       const est = await navigator.storage.estimate();
-      if (est.usage != null) quota = `浏览器已用约 ${fmtSize(est.usage)}`;
+      if (est.usage != null) quota = t("quotaUsed", fmtSize(est.usage));
     } catch (_) { /* 估算不可用就不显示 */ }
     const rows = [
-      ["书籍", `${data.books.length} 本（PDF 共 ${fmtSize(pdfBytes)}）`],
-      ["笔记 / 批注", `${data.notes.length} 份笔记 · ${data.annotations.length} 条批注`],
-      ["思维导图", `${data.maps.length} 张 · ${data.versions.length} 个历史版本`],
-      ["代码实验", `${data.labs.length} 个 · ${data.runs.length} 条运行记录`],
+      [t("overviewBooks"), t("overviewBooksVal", data.books.length, fmtSize(pdfBytes))],
+      [t("overviewNotes"), t("overviewNotesVal", data.notes.length, data.annotations.length)],
+      [t("overviewMaps"), t("overviewMapsVal", data.maps.length, data.versions.length)],
+      [t("overviewLabs"), t("overviewLabsVal", data.labs.length, data.runs.length)],
     ];
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
       `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") +
-      (quota ? `<p class="muted">${quota}。数据只在这台设备的这个浏览器里，清浏览器数据会一起清掉，建议定期导出备份。</p>` : "");
+      (quota ? `<p class="muted">${esc(quota)}。${esc(t("quotaNote"))}</p>` : "");
   }
 
   async function exportAll() {
     const btn = $("#data-export");
-    btn.disabled = true; btn.textContent = "打包中…";
+    btn.disabled = true; btn.textContent = t("packing");
     try {
       const { data, fileMap, labDbs } = await collect();
       const { zip } = C.buildBackup(data, fileMap, labDbs, Date.now());
@@ -235,10 +247,10 @@ if (typeof document !== "undefined") (() => {
       a.download = `livebook-backup-${stamp}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      $("#data-status").textContent = `已导出 ${fmtSize(zip.length)}，含 ${data.books.length} 本书、${data.maps.length} 张导图、${data.labs.length} 个实验。`;
+      $("#data-status").textContent = t("exportedMsg", fmtSize(zip.length), data.books.length, data.maps.length, data.labs.length);
     } catch (e) {
-      $("#data-status").textContent = "导出失败：" + e.message;
-    } finally { btn.disabled = false; btn.textContent = "导出全量备份"; }
+      $("#data-status").textContent = t("exportFailed", e.message);
+    } finally { btn.disabled = false; btn.textContent = t("exportBackup"); }
   }
 
   /* 导入：先解析预览，确认后写入 */
@@ -249,14 +261,14 @@ if (typeof document !== "undefined") (() => {
       const stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
       return new Uint8Array(await new Response(stream).arrayBuffer());
     }
-    throw new Error(`不支持的压缩方式（method=${entry.method}）`);
+    throw new Error(t("unsupportedMethod", entry.method));
   }
   async function previewImport(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const entries = C.unzipEntries(bytes);
+    const entries = C.unzipEntries(bytes, coreMsgs());
     const byName = new Map(entries.map((e) => [e.name, e]));
-    if (!byName.has("manifest.json")) throw new Error("备份里没有 manifest.json，不是 LiveBook 备份");
-    const manifest = C.validateManifest(JSON.parse(new TextDecoder().decode(await inflate(byName.get("manifest.json")))));
+    if (!byName.has("manifest.json")) throw new Error(t("noManifest"));
+    const manifest = C.validateManifest(JSON.parse(new TextDecoder().decode(await inflate(byName.get("manifest.json")))), coreMsgs());
     const fileMap = new Map(), labDbs = new Map();
     for (const e of entries) {
       const pdf = e.name.match(/^files\/(.+)\.pdf$/);
@@ -276,18 +288,25 @@ if (typeof document !== "undefined") (() => {
     const c = manifest.counts;
     const plan = C.planImport(manifest, existing, currentStrategy());
     $("#data-preview").hidden = false;
-    $("#data-preview-text").textContent =
-      `备份于 ${new Date(manifest.exportedAt).toLocaleString("zh-CN")}：${c.books} 本书、${c.notes} 份笔记、${c.annotations} 条批注、${c.maps} 张导图（含 ${c.versions} 个版本）、${c.labs} 个实验。与本地同 id 冲突 ${plan.conflicts} 条。`;
+    renderPreviewText();
     updatePlanText();
+  }
+  function renderPreviewText() {
+    if (!pending) return;
+    const { manifest } = pending;
+    const c = manifest.counts;
+    const plan = C.planImport(manifest, pending.existing, currentStrategy());
+    $("#data-preview-text").textContent = t("backupPreview",
+      new Date(manifest.exportedAt).toLocaleString(locale()),
+      c.books, c.notes, c.annotations, c.maps, c.versions, c.labs, plan.conflicts);
   }
   const currentStrategy = () => document.querySelector("input[name=data-strategy]:checked").value;
   function updatePlanText() {
     if (!pending) return;
     const plan = C.planImport(pending.manifest, pending.existing, currentStrategy());
-    const label = { merge: "合并：冲突以备份为准覆盖，其余本地数据保留",
-      skip: "跳过冲突：本地已有同 id 的保留本地，只导入新的",
-      replace: "全部替换：先清空本地全部数据，再导入备份（不可撤销）" }[plan.strategy];
-    $("#data-plan-text").textContent = `${label}。将写入 ${Object.values(plan.write).reduce((s, r) => s + r.length, 0)} 条，跳过 ${plan.skipped} 条。`;
+    const label = { merge: t("planMerge"), skip: t("planSkip"), replace: t("planReplace") }[plan.strategy];
+    $("#data-plan-text").textContent = t("planText", label,
+      Object.values(plan.write).reduce((n, r) => n + r.length, 0), plan.skipped);
   }
   function writeRows(dbName, store, rows, clear) {
     return new Promise(async (res, rej) => {
@@ -323,9 +342,9 @@ if (typeof document !== "undefined") (() => {
   async function applyImport() {
     if (!pending) return;
     const strategy = currentStrategy();
-    if (strategy === "replace" && !confirm("全部替换会先清空本地书架、导图与实验，再导入备份。确定继续？")) return;
+    if (strategy === "replace" && !confirm(t("replaceConfirm"))) return;
     const btn = $("#data-import-apply");
-    btn.disabled = true; btn.textContent = "导入中…";
+    btn.disabled = true; btn.textContent = t("importing");
     try {
       const plan = C.planImport(pending.manifest, pending.existing, strategy);
       const clear = plan.clearFirst;
@@ -346,23 +365,29 @@ if (typeof document !== "undefined") (() => {
       await writeRows(DBS.mindmaps.name, "versions", plan.write.versions, clear);
       await writeRows(DBS.labs.name, "labs", labRows, clear);
       await writeRows(DBS.labs.name, "runs", plan.write.runs, clear);
-      $("#data-status").textContent = "导入完成，书架、导图、实验已恢复。";
+      $("#data-status").textContent = t("importDone");
       $("#data-preview").hidden = true;
       pending = null;
       renderOverview();
     } catch (e) {
-      $("#data-status").textContent = "导入失败：" + e.message;
-    } finally { btn.disabled = false; btn.textContent = "确认导入"; }
+      $("#data-status").textContent = t("importFailed", e.message);
+    } finally { btn.disabled = false; btn.textContent = t("confirmImport"); }
   }
 
+  function syncButtonLabels() {
+    const exp = $("#data-export"), apply = $("#data-import-apply");
+    if (!exp.disabled) exp.textContent = t("exportBackup");
+    if (!apply.disabled) apply.textContent = t("confirmImport");
+  }
   function bind() {
+    syncButtonLabels();
     $("#data-export").addEventListener("click", exportAll);
     const input = $("#data-import-input");
     $("#data-import").addEventListener("click", () => input.click());
     input.addEventListener("change", async () => {
       if (!input.files[0]) return;
       try { await previewImport(input.files[0]); }
-      catch (e) { $("#data-status").textContent = "读备份失败：" + e.message; }
+      catch (e) { $("#data-status").textContent = t("readBackupFailed", e.message); }
       input.value = "";
     });
     document.querySelectorAll("input[name=data-strategy]").forEach((r) =>
@@ -375,9 +400,19 @@ if (typeof document !== "undefined") (() => {
       $("#" + id).hidden = true;
     $("#data").hidden = false;
     document.querySelectorAll(".topnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === "data"));
-    document.title = "数据 · LiveBook";
-    renderOverview().catch((e) => { $("#data-status").textContent = e.message; });
+    document.title = t("dataTitle") + " · LiveBook";
+    syncButtonLabels();
+    renderOverview().catch((e) => { $("#data-status").textContent = t("listLoadFailed", e.message); });
   }
+  document.addEventListener("livebook-lang", () => {
+    syncButtonLabels();
+    if (!$("#data").hidden) {
+      document.title = t("dataTitle") + " · LiveBook";
+      renderOverview().catch(() => {});
+      renderPreviewText();
+      updatePlanText();
+    }
+  });
   bind();
   window.LiveBookData = { show };
 })();

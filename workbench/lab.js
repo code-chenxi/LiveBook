@@ -43,18 +43,56 @@ const LabCore = (() => {
     ].join("\n"),
   };
 
-  function formatValue(v, depth) {
+  const SAMPLES_EN = {
+    js: [
+      "// JavaScript sample: console.log output shows on the right",
+      "const books = [",
+      "  { title: \"Computer Systems\", pages: 702 },",
+      '  { title: "Introduction to Algorithms", pages: 1312 },',
+      "];",
+      "for (const b of books) console.log(b.title, b.pages + \" pages\");",
+      "console.log(\"Total pages\", books.reduce((n, b) => n + b.pages, 0));",
+    ].join("\n"),
+    python: [
+      "# Python sample: print output shows on the right",
+      "books = [",
+      '    ("Computer Systems", 702),',
+      '    ("Introduction to Algorithms", 1312),',
+      "]",
+      "for title, pages in books:",
+      '    print(title, pages, "pages")',
+      'print("Total pages", sum(p for _, p in books))',
+    ].join("\n"),
+    sql: [
+      "-- SQL sample: create, insert, query; the database is saved with the lab",
+      "CREATE TABLE IF NOT EXISTS books (",
+      "  id INTEGER PRIMARY KEY,",
+      "  title TEXT NOT NULL,",
+      "  pages INTEGER",
+      ");",
+      "INSERT INTO books (title, pages) VALUES",
+      "  ('Computer Systems', 702),",
+      "  ('Introduction to Algorithms', 1312);",
+      "SELECT title, pages FROM books ORDER BY pages DESC;",
+    ].join("\n"),
+  };
+  const DEFAULT_LABELS = { functionLabel: "[函数 {a}]", anonymous: "匿名",
+    errorPrefix: "错误：", workerFailed: "Worker 执行失败",
+    timeoutMsg: "运行超过 {a} 秒，已终止（可能是死循环）" };
+
+  function formatValue(v, depth, labels) {
+    labels = labels || DEFAULT_LABELS;
     depth = depth || 0;
     if (v === null) return "null";
     if (v === undefined) return "undefined";
     if (typeof v === "string") return depth ? JSON.stringify(v) : v;
     if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return String(v);
-    if (typeof v === "function") return "[函数 " + (v.name || "匿名") + "]";
+    if (typeof v === "function") return labels.functionLabel.replace("{a}", v.name || labels.anonymous);
     if (v instanceof Error) return v.name + ": " + v.message;
     if (depth > 3) return Array.isArray(v) ? "[…]" : "{…}";
     try {
-      if (Array.isArray(v)) return "[" + v.map((x) => formatValue(x, depth + 1)).join(", ") + "]";
-      const parts = Object.keys(v).slice(0, 30).map((k) => k + ": " + formatValue(v[k], depth + 1));
+      if (Array.isArray(v)) return "[" + v.map((x) => formatValue(x, depth + 1, labels)).join(", ") + "]";
+      const parts = Object.keys(v).slice(0, 30).map((k) => k + ": " + formatValue(v[k], depth + 1, labels));
       return "{ " + parts.join(", ") + (Object.keys(v).length > 30 ? ", …" : "") + " }";
     } catch (_) {
       return String(v);
@@ -62,22 +100,24 @@ const LabCore = (() => {
   }
 
   /* JS 实验在 Worker 里执行：隔离页面、能超时终止 */
-  function jsWorkerSource() {
+  function jsWorkerSource(labels) {
+    labels = labels || DEFAULT_LABELS;
     return [
+      "const LABELS = " + JSON.stringify(labels) + ";",
       "const formatValue = " + formatValue.toString() + ";",
       "const send = (type, text) => postMessage({ type, text });",
       "for (const level of ['log', 'info', 'warn', 'error', 'debug']) {",
       "  console[level] = (...args) => send(level === 'error' ? 'error' : 'log',",
-      "    args.map((a) => formatValue(a)).join(' '));",
+      "    args.map((a) => formatValue(a, 0, LABELS)).join(' '));",
       "}",
       "onmessage = async (e) => {",
       "  try {",
       "    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;",
       "    const result = await new AsyncFunction(e.data)();",
-      "    if (result !== undefined) send('log', '=> ' + formatValue(result));",
+      "    if (result !== undefined) send('log', '=> ' + formatValue(result, 0, LABELS));",
       "    send('done', '');",
       "  } catch (err) {",
-      "    send('error', formatValue(err));",
+      "    send('error', formatValue(err, 0, LABELS));",
       "    send('done', '');",
       "  }",
       "};",
@@ -86,6 +126,7 @@ const LabCore = (() => {
 
   function runJs(code, opts) {
     opts = opts || {};
+    const labels = opts.labels || DEFAULT_LABELS;
     const timeoutMs = opts.timeoutMs || 5000;
     const WorkerImpl = opts.WorkerImpl || (typeof Worker !== "undefined" ? Worker : null);
     const started = Date.now();
@@ -103,24 +144,24 @@ const LabCore = (() => {
       let url = null;
       let worker;
       try {
-        url = URL.createObjectURL(new Blob([jsWorkerSource()], { type: "text/javascript" }));
+        url = URL.createObjectURL(new Blob([jsWorkerSource(labels)], { type: "text/javascript" }));
         worker = new WorkerImpl(url);
       } catch (err) {
-        resolve({ lines: [formatValue(err)], ok: false, timedOut: false, durationMs: Date.now() - started });
+        resolve({ lines: [formatValue(err, 0, labels)], ok: false, timedOut: false, durationMs: Date.now() - started });
         return;
       }
       const timer = setTimeout(() => {
-        lines.push("运行超过 " + timeoutMs / 1000 + " 秒，已终止（可能是死循环）");
+        lines.push(labels.timeoutMsg.replace("{a}", timeoutMs / 1000));
         finish({ ok: false, timedOut: true });
       }, timeoutMs);
       worker.onmessage = (e) => {
         const { type, text } = e.data || {};
-        if (type === "done") finish({ ok: !lines.some((l) => l.startsWith("错误：")) });
-        else if (type === "error") lines.push("错误：" + text);
+        if (type === "done") finish({ ok: !lines.some((l) => l.startsWith(labels.errorPrefix)) });
+        else if (type === "error") lines.push(labels.errorPrefix + text);
         else if (type === "log") lines.push(text);
       };
       worker.onerror = (e) => {
-        lines.push("错误：" + (e.message || "Worker 执行失败"));
+        lines.push(labels.errorPrefix + (e.message || labels.workerFailed));
         finish({ ok: false });
       };
       worker.postMessage(code);
@@ -137,7 +178,7 @@ const LabCore = (() => {
   const pruneRuns = (runs, keep) =>
     runs.slice().sort((a, b) => b.at - a.at).slice(keep || 30);
 
-  return { LANGS, SAMPLES, formatValue, jsWorkerSource, runJs, runSql, isLang, pruneRuns };
+  return { LANGS, SAMPLES, SAMPLES_EN, DEFAULT_LABELS, formatValue, jsWorkerSource, runJs, runSql, isLang, pruneRuns };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LabCore;
 
@@ -146,7 +187,13 @@ if (typeof document !== "undefined") (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const fmtTime = (t) => new Date(t).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
+  const fmtTime = (v) => new Date(v).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const quoteBook = (title) => (window.LiveBookI18N && window.LiveBookI18N.lang === "en" ? "“" + title + "”" : "《" + title + "》");
+  const sampleFor = (lang) => (window.LiveBookI18N && window.LiveBookI18N.lang === "en" ? C.SAMPLES_EN[lang] : C.SAMPLES[lang]);
+  const runLabels = () => ({ functionLabel: t("functionLabel", "{a}"), anonymous: t("anonymous"),
+    errorPrefix: t("errorPrefix"), workerFailed: t("workerFailed"), timeoutMsg: t("timeoutMsg", "{a}") });
   const C = LabCore;
   const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v0.27.8/full/";
   const SQLJS_BASE = "https://cdn.jsdelivr.net/npm/sql.js@1.17.0/dist/";
@@ -215,23 +262,23 @@ if (typeof document !== "undefined") (() => {
       <article class="map-card">
         <a class="map-card-main" href="#/lab/${l.id}">
           <span class="map-card-title"><span class="lab-badge lab-${l.lang}">${C.LANGS[l.lang].badge}</span>${esc(l.title)}</span>
-          <span class="map-card-meta">${C.LANGS[l.lang].label}${l.bookTitle ? " · 《" + esc(l.bookTitle) + "》" : ""} · 更新于 ${fmtTime(l.updatedAt)}</span>
+          <span class="map-card-meta">${C.LANGS[l.lang].label}${l.bookTitle ? " · " + esc(quoteBook(l.bookTitle)) : ""} · ${esc(t("updatedAt", fmtTime(l.updatedAt)))}</span>
         </a>
         <div class="map-card-actions">
-          <button type="button" class="mini" data-rename="${l.id}">重命名</button>
-          <button type="button" class="mini" data-del="${l.id}">删除</button>
+          <button type="button" class="mini" data-rename="${l.id}">${t("rename")}</button>
+          <button type="button" class="mini" data-del="${l.id}">${t("delete")}</button>
         </div>
       </article>`).join("");
     $("#lab-grid").querySelectorAll("[data-rename]").forEach((b) =>
       b.addEventListener("click", async () => {
         const lab = labs.find((x) => x.id === b.dataset.rename);
-        const title = prompt("实验名称", lab.title);
+        const title = prompt(t("labNamePrompt"), lab.title);
         if (title && title.trim()) { lab.title = title.trim(); lab.updatedAt = Date.now(); await put("labs", lab); renderList(); }
       }));
     $("#lab-grid").querySelectorAll("[data-del]").forEach((b) =>
       b.addEventListener("click", async () => {
         const lab = labs.find((x) => x.id === b.dataset.del);
-        if (!confirm(`删除实验「${lab.title}」？代码和运行记录都会一起删掉。`)) return;
+        if (!confirm(t("deleteLabConfirm", lab.title))) return;
         for (const r of await runsOf(lab.id)) await del("runs", r.id);
         sqlDbs.delete(lab.id);
         await del("labs", lab.id);
@@ -256,20 +303,20 @@ if (typeof document !== "undefined") (() => {
     syncLineNumbers();
   }
   function scheduleSave() {
-    $("#lab-status").textContent = "保存中…";
+    $("#lab-status").textContent = t("saving");
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       cur.code = $("#lab-code").value;
       cur.updatedAt = Date.now();
       await put("labs", cur);
-      $("#lab-status").textContent = "已保存到本地";
+      $("#lab-status").textContent = t("savedLocal");
     }, 500);
   }
   function setOutput(html) { $("#lab-output").innerHTML = html; }
   function linesHtml(lines) {
     return lines.length
       ? `<pre class="lab-out-text">${esc(lines.join("\n"))}</pre>`
-      : `<p class="muted">没有输出。</p>`;
+      : `<p class="muted">${t("noOutput")}</p>`;
   }
   function tablesHtml(results) {
     if (!results.length) return "";
@@ -280,22 +327,32 @@ if (typeof document !== "undefined") (() => {
           `<tr>${row.map((v) => `<td>${v === null ? '<span class="muted">NULL</span>' : esc(v)}</td>`).join("")}</tr>`).join("")}
         </tbody>
       </table></div>
-      <p class="muted">${r.values.length} 行</p>`).join("");
+      <p class="muted">${esc(t("rowsCount", r.values.length))}</p>`).join("");
   }
 
+  async function renderBookOptions() {
+    if (!cur) return;
+    const books = await libraryBooks();
+    $("#lab-book").innerHTML = `<option value="">${t("noLinkBook")}</option>` +
+      books.map((b) => `<option value="${b.id}" ${b.id === cur.bookId ? "selected" : ""}>${esc(quoteBook(b.title))}</option>`).join("");
+  }
+  let outputIsHint = false;
+  function showRunHint() {
+    outputIsHint = true;
+    setOutput(`<p class="muted">${t(cur.lang === "python" ? "runHintPython" : "runHint")}</p>`);
+  }
   async function openLab(id) {
     const lab = await get("labs", id);
-    if (!lab) { $("#lab-title").textContent = "这个实验不在列表里"; return; }
+    if (!lab) { $("#lab-title").textContent = t("labNotFound"); return; }
     cur = lab;
     $("#lab-title").textContent = lab.title;
+    document.title = lab.title + " · LiveBook";
     $("#lab-lang-badge").textContent = C.LANGS[lab.lang].label;
     $("#lab-lang-badge").className = "lab-badge lab-" + lab.lang;
     $("#lab-sql-tools").hidden = lab.lang !== "sql";
     setCode(lab.code || "");
-    setOutput(`<p class="muted">点「运行」执行${lab.lang === "python" ? "，首次运行要下载 Python 运行时，稍等几秒" : ""}。</p>`);
-    const books = await libraryBooks();
-    $("#lab-book").innerHTML = `<option value="">不关联书籍</option>` +
-      books.map((b) => `<option value="${b.id}" ${b.id === cur.bookId ? "selected" : ""}>《${esc(b.title)}》</option>`).join("");
+    showRunHint();
+    await renderBookOptions();
     renderRuns();
   }
 
@@ -303,12 +360,13 @@ if (typeof document !== "undefined") (() => {
     const runs = await runsOf(cur.id);
     $("#lab-runs").innerHTML = runs.length ? runs.map((r) => `
       <button type="button" class="lab-run-row" data-run="${r.id}">
-        <span class="${r.ok ? "lab-ok" : "lab-fail"}">${r.ok ? "成功" : "失败"}</span>
+        <span class="${r.ok ? "lab-ok" : "lab-fail"}">${r.ok ? t("success") : t("failure")}</span>
         <span>${fmtTime(r.at)}</span><span class="muted">${r.durationMs} ms</span>
-      </button>`).join("") : `<p class="muted">还没有运行记录。</p>`;
+      </button>`).join("") : `<p class="muted">${t("noRuns")}</p>`;
     $("#lab-runs").querySelectorAll("[data-run]").forEach((b) =>
       b.addEventListener("click", () => {
         const r = runs.find((x) => x.id === b.dataset.run);
+        outputIsHint = false;
         setOutput(r.html || linesHtml(r.output ? r.output.split("\n") : []));
       }));
   }
@@ -326,7 +384,7 @@ if (typeof document !== "undefined") (() => {
       const s = document.createElement("script");
       s.src = src;
       s.onload = res;
-      s.onerror = () => rej(new Error("加载失败：" + src + "（需要联网，离线不可用）"));
+      s.onerror = () => rej(new Error(t("loadFailed", src)));
       document.head.appendChild(s);
     });
   }
@@ -334,7 +392,7 @@ if (typeof document !== "undefined") (() => {
     if (!pyodideP) pyodideP = (async () => {
       await loadScript(PYODIDE_BASE + "pyodide.js");
       return window.loadPyodide({ indexURL: PYODIDE_BASE });
-    })();
+    })().catch((e) => { pyodideP = null; throw e; });
     return pyodideP;
   }
   let sqljsP = null;
@@ -342,7 +400,7 @@ if (typeof document !== "undefined") (() => {
     if (!sqljsP) sqljsP = (async () => {
       await loadScript(SQLJS_BASE + "sql-wasm.js");
       return window.initSqlJs({ locateFile: (f) => SQLJS_BASE + f });
-    })();
+    })().catch((e) => { sqljsP = null; throw e; });
     return sqljsP;
   }
   async function sqlDbFor(lab) {
@@ -365,21 +423,23 @@ if (typeof document !== "undefined") (() => {
   async function run() {
     if (running || !cur) return;
     running = true;
+    outputIsHint = false;
     const btn = $("#lab-run");
     btn.disabled = true;
+    $("#lab-run-label").textContent = t("runningBtn");
     const code = $("#lab-code").value;
     cur.code = code;
     await put("labs", cur);
     const started = Date.now();
     try {
       if (cur.lang === "js") {
-        setOutput(`<p class="muted">运行中…</p>`);
-        const r = await C.runJs(code);
+        setOutput(`<p class="muted">${t("running")}</p>`);
+        const r = await C.runJs(code, { labels: runLabels() });
         const html = linesHtml(r.lines);
         setOutput(html);
         await recordRun(r.ok, r.durationMs, r.lines.join("\n"), html);
       } else if (cur.lang === "python") {
-        setOutput(`<p class="muted">${pyodideP ? "运行中…" : "首次运行，正在下载 Python 运行时（约 10 MB），稍等…"}</p>`);
+        setOutput(`<p class="muted">${pyodideP ? t("running") : t("downloadingPython")}</p>`);
         const py = await pyodide();
         const lines = [];
         py.setStdout({ batched: (s) => lines.push(s) });
@@ -395,32 +455,33 @@ if (typeof document !== "undefined") (() => {
         setOutput(html);
         await recordRun(ok, Date.now() - started, lines.join("\n"), html);
       } else {
-        setOutput(`<p class="muted">${sqljsP ? "运行中…" : "正在加载 SQLite…"}</p>`);
+        setOutput(`<p class="muted">${sqljsP ? t("running") : t("loadingSqlite")}</p>`);
         const db = await sqlDbFor(cur);
         let ok = true, html, text;
         try {
           const { results, rowsModified } = C.runSql(db, code);
           html = tablesHtml(results) ||
-            `<p class="muted">执行完成${rowsModified ? `，影响 ${rowsModified} 行` : ""}。</p>`;
+            `<p class="muted">${rowsModified ? t("sqlDoneRows", rowsModified) : t("sqlDone")}</p>`;
           text = results.map((r) =>
             r.columns.join(" | ") + "\n" + r.values.map((row) => row.join(" | ")).join("\n")).join("\n\n") ||
-            `执行完成，影响 ${rowsModified} 行`;
+            t("sqlDoneRows", rowsModified);
         } catch (err) {
           ok = false;
-          html = linesHtml(["错误：" + err.message]);
-          text = "错误：" + err.message;
+          html = linesHtml([t("errorPrefix") + err.message]);
+          text = t("errorPrefix") + err.message;
         }
         await persistSqlDb();
         setOutput(html);
         await recordRun(ok, Date.now() - started, text, html);
       }
     } catch (err) {
-      const html = linesHtml(["错误：" + err.message]);
+      const html = linesHtml([t("errorPrefix") + err.message]);
       setOutput(html);
-      await recordRun(false, Date.now() - started, "错误：" + err.message, html);
+      await recordRun(false, Date.now() - started, t("errorPrefix") + err.message, html);
     } finally {
       running = false;
       btn.disabled = false;
+      $("#lab-run-label").textContent = t("run");
     }
   }
 
@@ -428,8 +489,8 @@ if (typeof document !== "undefined") (() => {
   function bind() {
     $("#lab-new").addEventListener("click", async () => {
       const lang = $("#lab-new-lang").value;
-      const lab = { id: uid(), title: "未命名" + C.LANGS[lang].label + "实验", lang,
-        code: C.SAMPLES[lang], bookId: "", bookTitle: "", dbBytes: null,
+      const lab = { id: uid(), title: t("untitledLab", C.LANGS[lang].label), lang,
+        code: sampleFor(lang), bookId: "", bookTitle: "", dbBytes: null,
         createdAt: Date.now(), updatedAt: Date.now() };
       await put("labs", lab);
       location.hash = "#/lab/" + lab.id;
@@ -449,14 +510,16 @@ if (typeof document !== "undefined") (() => {
       }
     });
     $("#lab-run").addEventListener("click", run);
-    $("#lab-clear").addEventListener("click", () => setOutput(`<p class="muted">输出已清空。</p>`));
+    $("#lab-clear").addEventListener("click", () => { outputIsHint = false; setOutput(`<p class="muted">${t("outputCleared")}</p>`); });
     $("#lab-sample").addEventListener("click", () => {
-      if (ta.value.trim() && !confirm("用示例代码替换当前内容？")) return;
-      setCode(C.SAMPLES[cur.lang]);
+      if (!cur) return;
+      if (ta.value.trim() && !confirm(t("sampleConfirm"))) return;
+      setCode(sampleFor(cur.lang));
       scheduleSave();
     });
     $("#lab-rename").addEventListener("click", async () => {
-      const title = prompt("实验名称", cur.title);
+      if (!cur) return;
+      const title = prompt(t("labNamePrompt"), cur.title);
       if (title && title.trim()) {
         cur.title = title.trim(); cur.updatedAt = Date.now();
         $("#lab-title").textContent = cur.title;
@@ -465,7 +528,7 @@ if (typeof document !== "undefined") (() => {
     });
     $("#lab-book").addEventListener("change", async (e) => {
       cur.bookId = e.target.value;
-      cur.bookTitle = cur.bookId ? e.target.selectedOptions[0].textContent.replace(/^《|》$/g, "") : "";
+      cur.bookTitle = cur.bookId ? e.target.selectedOptions[0].textContent.replace(/^[《“]|[》”]$/g, "") : "";
       cur.updatedAt = Date.now();
       await put("labs", cur);
     });
@@ -484,7 +547,7 @@ if (typeof document !== "undefined") (() => {
       const file = importInput.files[0];
       importInput.value = "";
       if (!file) return;
-      if (!confirm("导入会替换这个实验当前的数据库，继续？")) return;
+      if (!confirm(t("importDbConfirm"))) return;
       const bytes = new Uint8Array(await file.arrayBuffer());
       const SQL = await sqljs();
       try {
@@ -492,9 +555,11 @@ if (typeof document !== "undefined") (() => {
         db.exec("SELECT name FROM sqlite_master LIMIT 1"); // 校验是真 SQLite 文件
         sqlDbs.set(cur.id, db);
         await persistSqlDb();
-        setOutput(`<p class="muted">数据库已导入，可以运行查询了。</p>`);
+        outputIsHint = false;
+        setOutput(`<p class="muted">${t("dbImported")}</p>`);
       } catch (err) {
-        setOutput(linesHtml(["错误：导入失败，这不是有效的 SQLite 文件（" + err.message + "）"]));
+        outputIsHint = false;
+        setOutput(linesHtml([t("errorPrefix") + t("dbImportFailed", err.message)]));
       }
     });
   }
@@ -506,9 +571,28 @@ if (typeof document !== "undefined") (() => {
     $("#lab-editor").hidden = viewName !== "editor";
     document.querySelectorAll(".topnav a").forEach((a) =>
       a.classList.toggle("active", a.dataset.nav === "lab"));
-    if (viewName === "list") { document.title = "代码实验 · LiveBook"; renderList(); }
-    if (viewName === "editor") openLab(labId).catch((e) => { $("#lab-title").textContent = e.message; });
+    if (viewName === "list") {
+      document.title = t("labsTitle") + " · LiveBook";
+      renderList().catch((e) => { $("#lab-empty").hidden = false; $("#lab-empty").textContent = t("listLoadFailed", e.message); });
+    }
+    if (viewName === "editor") {
+      $("#lab-title").textContent = t("loading");
+      $("#lab-run-label").textContent = t("run");
+      openLab(labId).catch((e) => { $("#lab-title").textContent = t("listLoadFailed", e.message); });
+    }
   }
+  document.addEventListener("livebook-lang", () => {
+    if (!$("#labs").hidden) {
+      document.title = t("labsTitle") + " · LiveBook";
+      renderList().catch(() => {});
+    }
+    if (!$("#lab-editor").hidden && cur) {
+      if (!running) $("#lab-run-label").textContent = t("run");
+      renderBookOptions().catch(() => {});
+      renderRuns().catch(() => {});
+      if (outputIsHint) showRunHint(); // 只重渲染提示，不动用户输出与代码
+    }
+  });
   bind();
   window.LiveBookLab = { show };
 })();

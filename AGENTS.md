@@ -1,16 +1,16 @@
 # AGENTS.md
 
-> 2026-12-30 起本仓库为纯静态工作台：旧 Java/Go 后端与旧前端已彻底删除，仓库以全新历史重建。本文第 8、9 节等后端相关条款仅作历史参考，不再驱动开发；现行交付物是 `docs/` 文档与 `workbench/` 静态站。
+> 2026-12-30 起为纯静态工作台：旧后端/前端已删、全新历史重建。第 8、9 节等后端条款仅作历史参考；现行交付物是 `docs/` 与 `workbench/` 静态站。界面文案进 `workbench/i18n.js` 字典（中英对齐、切换即时重渲染），用户内容不翻译；IndexedDB 不改不兼容结构，SQLite 只进实验区。
 
 本文件是本仓库的协作与交付契约。任何在本仓库内工作的会话（人或 AI）都必须遵守。
 
 工程结构与技术基线见 `docs/shared/technical-baseline.md`，当前交付进度见 `docs/livebook/progress-report-*.md`。
 
-**操作细节去 `docs/shared/agent-playbook.md`**：本文只留规则（禁止项、必须项、核对清单），可照抄的命令、路径与数值表放该手册，正文以「见 playbook 第 N 节」指向。**本文上限 30KB**（`wc -c AGENTS.md` ≤ 30720），超限时把新的命令或数值迁到 playbook 再留指针，禁止靠删减规则压字节。
+**操作细节去 `docs/shared/agent-playbook.md`**：本文只留规则，命令/路径/数值表放该手册并以「见 playbook 第 N 节」指向。**上限 30KB**（`wc -c` ≤ 30720），超限迁细节到 playbook，禁止删规则压字节。
 
 ## 1. 强制协作流程
 
-所有改动都必须走完整闭环，禁止跳步：提 Issue（字段填全）→ 在该 Issue 上创建同名分支（base = 最新 main）→ 创建隔离工作区 `.worktrees/<分支名>` 并在其中开发提交（分点正文，末尾写关联 Issue）→ 推送分支并开 PR → PR 自检与验证记录 → Squash 合并入 main（首行自动带 `(#PR编号)`）→ 删除隔离工作区与分支，关闭 Issue。
+所有改动走完整闭环，禁止跳步：提 Issue（字段填全）→ 建同名分支（base = 最新 main）→ 隔离工作区 `.worktrees/<分支名>` 内开发提交 → 推分支开 PR → 自检与验证记录 → Squash 合并 main → 删工作区与分支，关 Issue。
 
 硬性禁止：
 
