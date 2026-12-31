@@ -49,9 +49,10 @@
 
 <main id="reader" class="page reader" hidden>
   <a class="back" href="#/" data-i18n="allDocs">← 全部文档</a>
+  <button id="toc-toggle" type="button" class="mini toc-toggle" aria-expanded="false" aria-controls="toc-wrap" data-i18n="tocTitle">本页目录</button>
   <div class="reader-grid">
     <article id="article" class="article"></article>
-    <aside class="toc-wrap">
+    <aside id="toc-wrap" class="toc-wrap">
       <p class="toc-title" data-i18n="tocTitle">本页目录</p>
       <nav id="toc" class="toc" aria-label="本页目录" data-i18n-aria="tocAria"></nav>
     </aside>
@@ -239,6 +240,9 @@
 <main id="labs" class="page" hidden>
   <section class="library-head">
     <h1 data-i18n="labsTitle">代码实验</h1>
+    <span class="shelf-tools">
+      <input id="lab-search" type="search" placeholder="搜索实验…" data-i18n-ph="labSearchPh" aria-label="搜索实验" data-i18n-aria="labSearchAria" autocomplete="off">
+    </span>
     <span class="head-actions">
       <select id="lab-new-lang" aria-label="实验语言" data-i18n-aria="labLangAria">
         <option value="js">JavaScript</option>
@@ -251,6 +255,8 @@
   <p class="stats" data-i18n="labsHint">代码在浏览器里直接运行，实验和运行记录存在这台设备本地，不上传。</p>
   <section id="lab-grid" class="map-grid" aria-live="polite"></section>
   <p id="lab-empty" class="empty" hidden data-i18n="labEmpty">还没有实验，选个语言新建一个。</p>
+  <p id="lab-no-match" class="empty" hidden data-i18n="labNoMatch">没有匹配的实验，换个关键词试试。</p>
+  <p id="lab-error" class="empty" hidden></p>
 </main>
 
 <main id="lab-editor" class="page lab-editor" hidden>
@@ -281,7 +287,8 @@
     <aside class="lab-side">
       <h2 data-i18n="output">输出</h2>
       <div id="lab-output" class="lab-output" aria-live="polite"></div>
-      <h2 data-i18n="runHistory">运行记录</h2>
+      <h2><span data-i18n="runHistory">运行记录</span>
+        <button id="lab-runs-clear" type="button" class="mini" data-i18n="clearRuns" hidden>清空记录</button></h2>
       <div id="lab-runs"></div>
     </aside>
   </div>

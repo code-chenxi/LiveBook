@@ -107,7 +107,23 @@ const MindmapCore = (() => {
   const pruneVersions = (list, keep = 20) =>
     [...list].sort((a, b) => b.createdAt - a.createdAt).slice(keep);
 
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions };
+  /* 拖拽纯逻辑：触摸手指粗，阈值比鼠标大，避免点选误拖 */
+  const dragThreshold = (pointerType) => pointerType === "touch" ? 10 : pointerType === "pen" ? 6 : 5;
+  /* 落点模式：目标节点上部=同级前，中部=子节点，下部=同级后 */
+  const dropMode = (ratio) => ratio < 0.28 ? "before" : ratio > 0.72 ? "after" : "child";
+  /* 拖到画布边缘自动平移：返回每帧应平移的像素（指针贴边越近越快，上限封顶） */
+  function edgePanDelta(x, y, rect, margin = 48, maxStep = 14) {
+    const step = (dist) => Math.min(maxStep, Math.max(0, (margin - dist) / margin) * maxStep);
+    let dx = 0, dy = 0;
+    if (x - rect.left < margin) dx = step(x - rect.left);
+    else if (rect.right - x < margin) dx = -step(rect.right - x);
+    if (y - rect.top < margin) dy = step(y - rect.top);
+    else if (rect.bottom - y < margin) dy = -step(rect.bottom - y);
+    return { dx, dy };
+  }
+  const clampZoom = (k) => Math.max(0.25, Math.min(2.2, k));
+
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -289,13 +305,17 @@ if (typeof document !== "undefined") (() => {
     }));
   }
 
+  /* 平移/缩放只改 world 的 transform，不重建节点（拖拽、平移、滚轮每帧走这里） */
+  function applyView() {
+    $("#map-world").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    const pct = $("#map-zoom-pct");
+    if (pct) pct.textContent = Math.round(view.k * 100) + "%";
+  }
   function render() {
     if (!cur) return;
     const pos = C.layout(cur.root);
     const world = $("#map-world");
-    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
-    const pct = $("#map-zoom-pct");
-    if (pct) pct.textContent = Math.round(view.k * 100) + "%";
+    applyView();
     const BRANCH = ["#1a73e8", "#e8710a", "#188038", "#9334e6", "#d93025", "#0097a7", "#c2185b", "#5f6368"];
     let edges = "", nodes = "";
     const walk = (n, branch) => {
@@ -344,13 +364,19 @@ if (typeof document !== "undefined") (() => {
     view.k = Math.max(0.3, Math.min(1.15, (stage.width - 90) / w, (stage.height - 70) / h));
     view.x = Math.max(24, (stage.width - w * view.k) / 2);
     view.y = Math.max(24, (stage.height - h * view.k) / 2);
-    render();
+    if ($("#map-world").children.length) applyView(); else render();
   }
+  /* 选中只切换已有节点的 class，不全量 render：拖拽开始时 render 会销毁
+     正要拖的元素，transform 加在脱离 DOM 的元素上，视觉上拖不动 */
   function select(id, focus) {
     selected = id;
-    render();
-    if (!focus) return;
-    /* 焦点跟随：重渲染会销毁旧节点元素，键盘选中后把焦点还给新元素并确保在视口内 */
+    document.querySelectorAll(".mm-node").forEach((n) => {
+      const on = n.dataset.id === id;
+      n.classList.toggle("selected", on);
+      n.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if (!focus || !cur) return;
+    /* 焦点跟随：键盘选中后把焦点给节点元素并确保在视口内 */
     const pos = C.layout(cur.root).get(id);
     const stage = $("#map-stage").getBoundingClientRect();
     if (pos) {
@@ -361,7 +387,7 @@ if (typeof document !== "undefined") (() => {
       if (sy < margin) view.y += margin - sy;
       if (sx + sw > stage.width - margin) view.x -= sx + sw - (stage.width - margin);
       if (sy + sh > stage.height - margin) view.y -= sy + sh - (stage.height - margin);
-      render();
+      applyView();
     }
     const el = document.querySelector(`.mm-node[data-id="${id}"]`);
     if (el) el.focus({ preventScroll: true });
@@ -406,60 +432,107 @@ if (typeof document !== "undefined") (() => {
     if (C.remove(cur.root, selected)) { selected = parentId; render(); scheduleSave(true); }
   }
 
-  /* 拖拽节点换父/排序；拖空白处平移；滚轮缩放 */
+  /* 拖拽节点换父/排序；拖空白处平移；滚轮缩放。
+     同一时刻只认一根指针（多指冲突防护），pointercancel / Esc 取消拖拽。 */
+  let activePointer = null;
   function startDrag(e, el) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || activePointer !== null) return;
+    activePointer = e.pointerId;
     const id = el.dataset.id;
-    select(id);
+    select(id); // 只切换 class，el 不会被销毁
     const startX = e.clientX, startY = e.clientY;
-    let dragging = false, target = null;
-    const move = (ev) => {
-      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
-      dragging = true;
-      el.classList.add("dragging");
-      el.style.transform = `translate(${(ev.clientX - startX) / view.k}px, ${(ev.clientY - startY) / view.k}px)`;
+    const viewStart = { x: view.x, y: view.y };
+    const threshold = C.dragThreshold(e.pointerType);
+    let dragging = false, target = null, cancelled = false;
+    let lastX = startX, lastY = startY, panRaf = 0;
+    const paint = () => {
+      /* 边缘自动平移改了 view，节点位移要扣掉平移量才跟得住指针 */
+      const dx = (lastX - startX - (view.x - viewStart.x)) / view.k;
+      const dy = (lastY - startY - (view.y - viewStart.y)) / view.k;
+      el.style.transform = `translate(${dx}px, ${dy}px)`;
       target = null;
       document.querySelectorAll(".mm-node").forEach((n) => n.classList.remove("drop-child", "drop-before", "drop-after"));
       for (const n of document.querySelectorAll(".mm-node")) {
         if (n === el) continue;
         const r = n.getBoundingClientRect();
-        if (ev.clientX < r.left - 8 || ev.clientX > r.right + 8 || ev.clientY < r.top - 6 || ev.clientY > r.bottom + 6) continue;
-        const ratio = (ev.clientY - r.top) / r.height;
-        const mode = ratio < 0.28 ? "before" : ratio > 0.72 ? "after" : "child";
+        if (lastX < r.left - 8 || lastX > r.right + 8 || lastY < r.top - 6 || lastY > r.bottom + 6) continue;
+        const mode = C.dropMode((lastY - r.top) / r.height);
         if (mode !== "child" && n.dataset.id === cur.root.id) continue;
+        if (C.isDescendant(C.find(cur.root, id).node, n.dataset.id)) continue;
         target = { id: n.dataset.id, mode };
         n.classList.add("drop-" + mode);
         break;
       }
     };
-    const up = () => {
+    const edgeLoop = () => {
+      panRaf = 0;
+      if (!dragging || cancelled) return;
+      const rect = $("#map-stage").getBoundingClientRect();
+      const { dx, dy } = C.edgePanDelta(lastX, lastY, rect);
+      if (dx || dy) { view.x += dx; view.y += dy; applyView(); paint(); }
+      panRaf = requestAnimationFrame(edgeLoop);
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== activePointer) return;
+      lastX = ev.clientX; lastY = ev.clientY;
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < threshold) return;
+      if (!dragging) { dragging = true; el.classList.add("dragging"); panRaf = requestAnimationFrame(edgeLoop); }
+      paint();
+    };
+    const finish = (commit) => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
-      if (dragging && target && C.move(cur.root, id, target.id, target.mode)) scheduleSave(true);
+      document.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("keydown", onKey, true);
+      if (panRaf) cancelAnimationFrame(panRaf);
+      activePointer = null;
+      el.classList.remove("dragging");
+      el.style.transform = "";
+      document.querySelectorAll(".mm-node").forEach((n) => n.classList.remove("drop-child", "drop-before", "drop-after"));
+      if (dragging && commit && target && C.move(cur.root, id, target.id, target.mode)) scheduleSave(true);
       if (dragging) render();
+    };
+    const up = (ev) => { if (ev.pointerId === activePointer) finish(true); };
+    const cancel = (ev) => { if (ev.pointerId === activePointer) { cancelled = true; finish(false); } };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancelled = true; finish(false); }
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", cancel);
+    document.addEventListener("keydown", onKey, true);
   }
   function bindStage() {
     const stage = $("#map-stage");
     stage.addEventListener("pointerdown", (e) => {
+      if (activePointer !== null) return;
       if (e.target !== stage && e.target.id !== "map-world" && !e.target.classList.contains("mm-edges")) return;
+      activePointer = e.pointerId;
       const sx = e.clientX - view.x, sy = e.clientY - view.y;
-      const move = (ev) => { view.x = ev.clientX - sx; view.y = ev.clientY - sy; render(); };
-      const up = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); };
+      const move = (ev) => {
+        if (ev.pointerId !== activePointer) return;
+        view.x = ev.clientX - sx; view.y = ev.clientY - sy; applyView();
+      };
+      const done = (ev) => {
+        if (ev.pointerId !== activePointer) return;
+        activePointer = null;
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", done);
+        document.removeEventListener("pointercancel", done);
+      };
       document.addEventListener("pointermove", move);
-      document.addEventListener("pointerup", up);
+      document.addEventListener("pointerup", done);
+      document.addEventListener("pointercancel", done);
     });
     stage.addEventListener("wheel", (e) => {
       e.preventDefault();
       const r = stage.getBoundingClientRect();
       const px = e.clientX - r.left, py = e.clientY - r.top;
-      const k = Math.max(0.25, Math.min(2.2, view.k * (e.deltaY < 0 ? 1.1 : 0.9)));
+      const k = C.clampZoom(view.k * (e.deltaY < 0 ? 1.1 : 0.9));
       view.x = px - (px - view.x) * (k / view.k);
       view.y = py - (py - view.y) * (k / view.k);
       view.k = k;
-      render();
+      applyView();
     }, { passive: false });
     document.addEventListener("keydown", (e) => {
       if ($("#map-editor").hidden || !cur || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
@@ -517,8 +590,8 @@ if (typeof document !== "undefined") (() => {
     $("#node-sibling").addEventListener("click", addSibling);
     $("#node-delete").addEventListener("click", removeSelected);
     $("#map-fit").addEventListener("click", fit);
-    $("#map-zoom-in").addEventListener("click", () => { view.k = Math.min(2.2, view.k * 1.15); render(); });
-    $("#map-zoom-out").addEventListener("click", () => { view.k = Math.max(0.25, view.k * 0.87); render(); });
+    $("#map-zoom-in").addEventListener("click", () => { view.k = C.clampZoom(view.k * 1.15); applyView(); });
+    $("#map-zoom-out").addEventListener("click", () => { view.k = C.clampZoom(view.k * 0.87); applyView(); });
     $("#map-export").addEventListener("click", () => exportMap(cur));
     $("#map-snapshot").addEventListener("click", async () => { if (!cur) return; await snapshotNow(t("manualSave")); $("#map-status").textContent = t("versionSaved"); });
     $("#map-history").addEventListener("click", () => {
