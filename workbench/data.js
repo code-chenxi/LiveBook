@@ -67,7 +67,11 @@ const DataCore = (() => {
   const DEFAULT_MSGS = { invalidZip: "不是有效的 zip 文件", zipCorrupt: "zip 目录损坏",
     notBackup: "不是 LiveBook 备份文件（manifest 格式不对）",
     backupTooNew: "备份版本 {a} 比当前工作台新，请先更新工作台",
-    backupMissing: "备份缺少 {a} 数据" };
+    backupMissing: "备份缺少 {a} 数据",
+    backupCountMismatch: "备份清单条数对不上（{a}）",
+    backupDuplicate: "备份里 {a} 有重复 id",
+    backupBadRecord: "备份里 {a} 有缺 id 的记录",
+    crcMismatch: "备份文件校验失败（{a} 已损坏）" };
   const fill = (tpl, a) => String(tpl).split("{a}").join(a ?? "");
 
   /* 解析 zip 中央目录 -> [{name, method, data:Uint8Array(原始，未解压)}] */
@@ -83,19 +87,29 @@ const DataCore = (() => {
     let p = view.getUint32(eocd + 16, true);
     const dec = new TextDecoder();
     const out = [];
+    const seen = new Set();
     for (let n = 0; n < count; n++) {
-      if (view.getUint32(p, true) !== 0x02014b50) throw new Error(msgs.zipCorrupt);
+      if (p + 46 > bytes.length || view.getUint32(p, true) !== 0x02014b50) throw new Error(msgs.zipCorrupt);
       const method = view.getUint16(p + 10, true);
-      const size = view.getUint32(p + 20, true);
+      const crc = view.getUint32(p + 16, true);
+      const compressedSize = view.getUint32(p + 20, true);
+      const size = view.getUint32(p + 24, true);
       const nameLen = view.getUint16(p + 28, true);
       const extraLen = view.getUint16(p + 30, true);
       const commentLen = view.getUint16(p + 32, true);
       const localOff = view.getUint32(p + 42, true);
+      if (p + 46 + nameLen > bytes.length) throw new Error(msgs.zipCorrupt);
       const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+      if (seen.has(name)) throw new Error(msgs.zipCorrupt); /* 同名条目会互相覆盖，拒绝 */
+      seen.add(name);
+      if (localOff + 30 > bytes.length || view.getUint32(localOff, true) !== 0x04034b50)
+        throw new Error(msgs.zipCorrupt);
       const lNameLen = view.getUint16(localOff + 26, true);
       const lExtraLen = view.getUint16(localOff + 28, true);
       const dataStart = localOff + 30 + lNameLen + lExtraLen;
-      out.push({ name, method, data: bytes.subarray(dataStart, dataStart + size) });
+      if (dataStart + compressedSize > bytes.length) throw new Error(msgs.zipCorrupt);
+      out.push({ name, method, crc, size, compressedSize,
+        data: bytes.subarray(dataStart, dataStart + compressedSize) });
       p += 46 + nameLen + extraLen + commentLen;
     }
     return out;
@@ -136,20 +150,72 @@ const DataCore = (() => {
     if (m.version > VERSION) throw new Error(fill(msgs.backupTooNew, m.version));
     for (const k of ["books", "notes", "annotations", "maps", "versions", "labs", "runs"])
       if (!Array.isArray(m[k])) throw new Error(fill(msgs.backupMissing, k));
+    /* 条数、缺 id、重复 id 都在写入前拦下，避免导入一半才发现或静默覆盖 */
+    if (!m.counts || typeof m.counts !== "object") m.counts = {};
+    for (const k of ["books", "notes", "annotations", "maps", "versions", "labs", "runs"]) {
+      if (m.counts[k] != null && m.counts[k] !== m[k].length)
+        throw new Error(fill(msgs.backupCountMismatch || DEFAULT_MSGS.backupCountMismatch, k));
+      m.counts[k] = m[k].length;
+      const keyOf = (r) => (k === "notes" ? r && r.bookId : r && r.id);
+      const seen = new Set();
+      for (const r of m[k]) {
+        const key = keyOf(r);
+        if (key == null || key === "") throw new Error(fill(msgs.backupBadRecord || DEFAULT_MSGS.backupBadRecord, k));
+        if (seen.has(key)) throw new Error(fill(msgs.backupDuplicate || DEFAULT_MSGS.backupDuplicate, k));
+        seen.add(key);
+      }
+    }
     return m;
   }
 
-  /* 冲突计划：existing 为本地各集合 id 集合；strategy: merge/skip/replace */
-  function planImport(manifest, existing, strategy) {
+  /* 完整性问题清单：缺 PDF 的书、缺 sqlite 的实验、指向不存在对象的附属记录 */
+  function verifyBackup(manifest, fileIds, labDbIds) {
+    const problems = [];
+    const bookIds = new Set(manifest.books.map((b) => b.id));
+    const mapIds = new Set(manifest.maps.map((m) => m.id));
+    const labIds = new Set(manifest.labs.map((l) => l.id));
+    for (const b of manifest.books) if (!fileIds.has(b.id)) problems.push({ code: "missingPdf", id: b.id });
+    for (const l of manifest.labs) if (l.dbFile && !labDbIds.has(l.id)) problems.push({ code: "missingLabDb", id: l.id });
+    for (const n of manifest.notes) if (!bookIds.has(n.bookId)) problems.push({ code: "orphanNote", id: n.bookId });
+    for (const a of manifest.annotations) if (!bookIds.has(a.bookId)) problems.push({ code: "orphanAnnotation", id: a.id });
+    for (const v of manifest.versions) if (!mapIds.has(v.mapId)) problems.push({ code: "orphanVersion", id: v.id });
+    for (const r of manifest.runs) if (!labIds.has(r.labId)) problems.push({ code: "orphanRun", id: r.id });
+    for (const id of fileIds) if (!bookIds.has(id)) problems.push({ code: "orphanPdf", id });
+    return problems;
+  }
+  /* 备份大小预估：manifest 字节 + PDF/sqlite 字节 + zip 条目开销 */
+  function estimateBackupBytes(manifestBytes, fileSizes, labSizes) {
+    const overhead = (n) => n * 128 + 22;
+    return manifestBytes + fileSizes.reduce((a, b) => a + b, 0) +
+      labSizes.reduce((a, b) => a + b, 0) + overhead(1 + fileSizes.length + labSizes.length);
+  }
+  /* 备份文件名带时分秒，同日多次导出不重名（本地时间） */
+  function backupFileName(date) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `livebook-backup-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+      `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.zip`;
+  }
+
+  /* 冲突计划：existing 为本地各集合 id 集合；strategy: merge/skip/replace
+     opts.fileIds 给出时：缺 PDF 且本地也没有这本书的书目跳过（导进来也是坏书），
+     其笔记/批注一并跳过；本地已有同 id 时照常按策略处理 */
+  function planImport(manifest, existing, strategy, opts) {
     const sets = {
       books: manifest.books, notes: manifest.notes, annotations: manifest.annotations,
       maps: manifest.maps, versions: manifest.versions, labs: manifest.labs, runs: manifest.runs,
     };
     const keyOf = (k, r) => (k === "notes" ? r.bookId : r.id);
-    const plan = { strategy, write: {}, conflicts: 0, added: 0, skipped: 0, clearFirst: strategy === "replace" };
+    const plan = { strategy, write: {}, conflicts: 0, added: 0, skipped: 0, skippedBooks: 0, clearFirst: strategy === "replace" };
+    const fileIds = opts && opts.fileIds;
+    const usableBooks = new Set(manifest.books
+      .filter((b) => !fileIds || fileIds.has(b.id) || (existing.books && existing.books.has(b.id) && strategy !== "replace"))
+      .map((b) => b.id));
     for (const [k, rows] of Object.entries(sets)) {
       plan.write[k] = [];
       for (const r of rows) {
+        if (k === "books" && !usableBooks.has(r.id)) { plan.skipped++; plan.skippedBooks++; continue; }
+        if ((k === "notes" || k === "annotations") && fileIds && !usableBooks.has(r.bookId) &&
+            !(existing.books && existing.books.has(r.bookId) && strategy !== "replace")) { plan.skipped++; continue; }
         const exists = existing[k] && existing[k].has(keyOf(k, r));
         if (exists) plan.conflicts++;
         if (strategy === "skip" && exists) { plan.skipped++; continue; }
@@ -160,7 +226,7 @@ const DataCore = (() => {
     return plan;
   }
 
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, planImport, FORMAT, VERSION, DEFAULT_MSGS };
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, backupFileName, planImport, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -172,7 +238,9 @@ if (typeof document !== "undefined") (() => {
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const coreMsgs = () => ({ invalidZip: t("invalidZip"), zipCorrupt: t("zipCorrupt"),
-    notBackup: t("notBackup"), backupTooNew: t("backupTooNew", "{a}"), backupMissing: t("backupMissing", "{a}") });
+    notBackup: t("notBackup"), backupTooNew: t("backupTooNew", "{a}"), backupMissing: t("backupMissing", "{a}"),
+    backupCountMismatch: t("backupCountMismatch", "{a}"), backupDuplicate: t("backupDuplicate", "{a}"),
+    backupBadRecord: t("backupBadRecord", "{a}"), crcMismatch: t("crcMismatch", "{a}") });
   const C = DataCore;
 
   const DBS = {
@@ -217,18 +285,24 @@ if (typeof document !== "undefined") (() => {
   }
 
   async function renderOverview() {
-    const { data, fileMap } = await collect();
+    const { data, fileMap, labDbs } = await collect();
     const pdfBytes = [...fileMap.values()].reduce((s, b) => s + b.length, 0);
+    const manifestBytes = new TextEncoder().encode(JSON.stringify(data)).length;
+    const estimate = C.estimateBackupBytes(manifestBytes,
+      [...fileMap.values()].map((b) => b.length), [...labDbs.values()].map((b) => b.length));
     let quota = "";
     try {
       const est = await navigator.storage.estimate();
-      if (est.usage != null) quota = t("quotaUsed", fmtSize(est.usage));
+      if (est.usage != null) quota = est.quota != null
+        ? t("quotaUsedFree", fmtSize(est.usage), fmtSize(Math.max(0, est.quota - est.usage)))
+        : t("quotaUsed", fmtSize(est.usage));
     } catch (_) { /* 估算不可用就不显示 */ }
     const rows = [
       [t("overviewBooks"), t("overviewBooksVal", data.books.length, fmtSize(pdfBytes))],
       [t("overviewNotes"), t("overviewNotesVal", data.notes.length, data.annotations.length)],
       [t("overviewMaps"), t("overviewMapsVal", data.maps.length, data.versions.length)],
       [t("overviewLabs"), t("overviewLabsVal", data.labs.length, data.runs.length)],
+      [t("overviewBackup"), t("overviewBackupVal", fmtSize(estimate))],
     ];
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
       `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") +
@@ -240,14 +314,27 @@ if (typeof document !== "undefined") (() => {
     btn.disabled = true; btn.textContent = t("packing");
     try {
       const { data, fileMap, labDbs } = await collect();
-      const { zip } = C.buildBackup(data, fileMap, labDbs, Date.now());
-      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const { manifest, zip } = C.buildBackup(data, fileMap, labDbs, Date.now());
+      /* 导出后自检：重新解析 zip、逐条验 CRC 与 manifest，坏包不下载 */
+      const entries = C.unzipEntries(zip, coreMsgs());
+      for (const e of entries)
+        if (C.crc32(e.data) !== e.crc || e.data.length !== e.size)
+          throw new Error(t("crcMismatch", e.name));
+      const parsed = C.validateManifest(JSON.parse(new TextDecoder().decode(
+        entries.find((e) => e.name === "manifest.json").data)), coreMsgs());
+      const problems = C.verifyBackup(parsed, new Set(fileMap.keys()), new Set(labDbs.keys()));
+      const missingPdf = problems.filter((x) => x.code === "missingPdf").length;
+      if (missingPdf && !confirm(t("exportMissingConfirm", missingPdf))) {
+        $("#data-status").textContent = t("exportCancelled");
+        return;
+      }
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
-      a.download = `livebook-backup-${stamp}.zip`;
+      a.download = C.backupFileName(new Date());
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      $("#data-status").textContent = t("exportedMsg", fmtSize(zip.length), data.books.length, data.maps.length, data.labs.length);
+      $("#data-status").textContent = t("exportedMsg", fmtSize(zip.length), data.books.length, data.maps.length, data.labs.length) +
+        " " + t("exportVerified") + (problems.length ? " " + t("exportProblems", problems.length) : "");
     } catch (e) {
       $("#data-status").textContent = t("exportFailed", e.message);
     } finally { btn.disabled = false; btn.textContent = t("exportBackup"); }
@@ -268,15 +355,25 @@ if (typeof document !== "undefined") (() => {
     const entries = C.unzipEntries(bytes, coreMsgs());
     const byName = new Map(entries.map((e) => [e.name, e]));
     if (!byName.has("manifest.json")) throw new Error(t("noManifest"));
-    const manifest = C.validateManifest(JSON.parse(new TextDecoder().decode(await inflate(byName.get("manifest.json")))), coreMsgs());
+    /* 逐条解压并验 CRC 与长度，损坏条目在预览阶段就拦下，不写一半才发现 */
+    const inflated = new Map();
+    for (const e of entries) {
+      const bytes = await inflate(e);
+      if (bytes.length !== e.size || C.crc32(bytes) !== e.crc) throw new Error(t("crcMismatch", e.name));
+      inflated.set(e.name, bytes);
+    }
+    const manifest = C.validateManifest(JSON.parse(new TextDecoder().decode(inflated.get("manifest.json"))), coreMsgs());
     const fileMap = new Map(), labDbs = new Map();
     for (const e of entries) {
-      const pdf = e.name.match(/^files\/(.+)\.pdf$/);
-      const lite = e.name.match(/^labs\/(.+)\.sqlite$/);
-      if (pdf) fileMap.set(pdf[1], await inflate(e));
-      if (lite) labDbs.set(lite[1], await inflate(e));
+      const pdf = e.name.match(/^files\/([^/]+)\.pdf$/);
+      const lite = e.name.match(/^labs\/([^/]+)\.sqlite$/);
+      if (pdf) fileMap.set(pdf[1], inflated.get(e.name));
+      if (lite) labDbs.set(lite[1], inflated.get(e.name));
     }
-    pending = { manifest, fileMap, labDbs };
+    const problems = C.verifyBackup(manifest, new Set(fileMap.keys()), new Set(labDbs.keys()));
+    const incomingBytes = [...fileMap.values(), ...labDbs.values()].reduce((n, b) => n + b.length, 0) +
+      inflated.get("manifest.json").length;
+    pending = { manifest, fileMap, labDbs, problems, incomingBytes };
     const { data } = await collect();
     const existing = {
       books: new Set(data.books.map((b) => b.id)), notes: new Set(data.notes.map((n) => n.bookId)),
@@ -285,8 +382,6 @@ if (typeof document !== "undefined") (() => {
       runs: new Set(data.runs.map((r) => r.id)),
     };
     pending.existing = existing;
-    const c = manifest.counts;
-    const plan = C.planImport(manifest, existing, currentStrategy());
     $("#data-preview").hidden = false;
     renderPreviewText();
     updatePlanText();
@@ -295,18 +390,32 @@ if (typeof document !== "undefined") (() => {
     if (!pending) return;
     const { manifest } = pending;
     const c = manifest.counts;
-    const plan = C.planImport(manifest, pending.existing, currentStrategy());
-    $("#data-preview-text").textContent = t("backupPreview",
+    const plan = C.planImport(manifest, pending.existing, currentStrategy(), { fileIds: new Set(pending.fileMap.keys()) });
+    let text = t("backupPreview",
       new Date(manifest.exportedAt).toLocaleString(locale()),
       c.books, c.notes, c.annotations, c.maps, c.versions, c.labs, plan.conflicts);
+    text += " " + t("importSize", fmtSize(pending.incomingBytes));
+    const missingPdf = pending.problems.filter((x) => x.code === "missingPdf").length;
+    if (missingPdf) text += " " + t("importMissingPdf", missingPdf);
+    const other = pending.problems.length - missingPdf;
+    if (other) text += " " + t("importProblems", other);
+    $("#data-preview-text").textContent = text;
+    /* 配额预估异步补一句，不阻塞预览 */
+    navigator.storage.estimate().then((est) => {
+      if (!pending || est.usage == null || est.quota == null) return;
+      const free = Math.max(0, est.quota - est.usage);
+      if (pending.incomingBytes > free && currentStrategy() !== "replace")
+        $("#data-preview-text").textContent += " " + t("importQuotaWarn", fmtSize(free));
+    }).catch(() => {});
   }
   const currentStrategy = () => document.querySelector("input[name=data-strategy]:checked").value;
   function updatePlanText() {
     if (!pending) return;
-    const plan = C.planImport(pending.manifest, pending.existing, currentStrategy());
+    const plan = C.planImport(pending.manifest, pending.existing, currentStrategy(), { fileIds: new Set(pending.fileMap.keys()) });
     const label = { merge: t("planMerge"), skip: t("planSkip"), replace: t("planReplace") }[plan.strategy];
     $("#data-plan-text").textContent = t("planText", label,
-      Object.values(plan.write).reduce((n, r) => n + r.length, 0), plan.skipped);
+      Object.values(plan.write).reduce((n, r) => n + r.length, 0), plan.skipped) +
+      (plan.skippedBooks ? " " + t("planSkippedBooks", plan.skippedBooks) : "");
   }
   function writeRows(dbName, store, rows, clear) {
     return new Promise(async (res, rej) => {
@@ -343,10 +452,17 @@ if (typeof document !== "undefined") (() => {
     if (!pending) return;
     const strategy = currentStrategy();
     if (strategy === "replace" && !confirm(t("replaceConfirm"))) return;
+    try {
+      const est = await navigator.storage.estimate();
+      if (strategy !== "replace" && est.usage != null && est.quota != null &&
+          pending.incomingBytes > Math.max(0, est.quota - est.usage) &&
+          !confirm(t("importQuotaConfirm", fmtSize(pending.incomingBytes),
+            fmtSize(Math.max(0, est.quota - est.usage))))) return;
+    } catch (_) { /* 估算不可用就照常导入 */ }
     const btn = $("#data-import-apply");
     btn.disabled = true; btn.textContent = t("importing");
     try {
-      const plan = C.planImport(pending.manifest, pending.existing, strategy);
+      const plan = C.planImport(pending.manifest, pending.existing, strategy, { fileIds: new Set(pending.fileMap.keys()) });
       const clear = plan.clearFirst;
       const bookIds = new Set(plan.write.books.map((b) => b.id));
       const fileRows = [...pending.fileMap.entries()]
@@ -357,20 +473,23 @@ if (typeof document !== "undefined") (() => {
         const bytes = pending.labDbs.get(l.id);
         return { ...rest, dbBytes: bytes ? Array.from(bytes) : null };
       });
-      await writeRows(DBS.library.name, "books", plan.write.books, clear);
+      /* 写入顺序：文件与附属记录先行，书目/导图/实验本体最后，
+         中途失败时不留下指向不存在文件的书目（跨库无法原子化，靠预览全量校验兜底） */
       await writeRows(DBS.library.name, "files", fileRows, clear);
       await writeRows(DBS.library.name, "notes", plan.write.notes, clear);
       await writeRows(DBS.library.name, "annotations", plan.write.annotations, clear);
-      await writeRows(DBS.mindmaps.name, "maps", plan.write.maps, clear);
+      await writeRows(DBS.library.name, "books", plan.write.books, clear);
       await writeRows(DBS.mindmaps.name, "versions", plan.write.versions, clear);
-      await writeRows(DBS.labs.name, "labs", labRows, clear);
+      await writeRows(DBS.mindmaps.name, "maps", plan.write.maps, clear);
       await writeRows(DBS.labs.name, "runs", plan.write.runs, clear);
+      await writeRows(DBS.labs.name, "labs", labRows, clear);
       $("#data-status").textContent = t("importDone");
       $("#data-preview").hidden = true;
       pending = null;
       renderOverview();
     } catch (e) {
-      $("#data-status").textContent = t("importFailed", e.message);
+      $("#data-status").textContent = t("importFailedPartial",
+        e && e.name === "QuotaExceededError" ? t("quotaExceeded") : e.message);
     } finally { btn.disabled = false; btn.textContent = t("confirmImport"); }
   }
 

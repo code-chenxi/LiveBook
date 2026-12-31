@@ -63,9 +63,18 @@
     <h1 data-i18n="navLibrary">书架</h1>
     <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点封面继续读，⋯ 里可重命名、导出批注版。</p>
     <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+    <span class="shelf-tools">
+      <input id="shelf-search" type="search" placeholder="搜索书名…" data-i18n-ph="shelfSearchPh" aria-label="搜索书架" data-i18n-aria="shelfSearchAria" autocomplete="off">
+      <select id="shelf-sort" aria-label="书架排序" data-i18n-aria="shelfSortAria">
+        <option value="recent" data-i18n="sortRecent">最近阅读</option>
+        <option value="title" data-i18n="sortTitle">书名</option>
+        <option value="progress" data-i18n="sortProgress">阅读进度</option>
+      </select>
+    </span>
   </section>
   <section id="book-grid" class="book-grid" aria-live="polite"></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的，点导入卡加第一本 PDF。</p>
+  <p id="book-no-match" class="empty" hidden data-i18n="bookNoMatch">没有匹配的书，换个关键词试试。</p>
 </main>
 
 <main id="book-reader" class="book-reader" hidden>
@@ -117,6 +126,24 @@
       <div id="note-preview" class="article" hidden></div>
       <h2 data-i18n="annotations">批注</h2>
       <p class="muted anno-hint" data-i18n="annoHint">在正文里选中文字即可高亮、划线、写评论。</p>
+      <div class="anno-tools">
+        <input id="anno-search" type="search" placeholder="搜索批注…" data-i18n-ph="annoSearchPh" aria-label="搜索批注" data-i18n-aria="annoSearchAria" autocomplete="off">
+        <select id="anno-color" aria-label="按颜色筛选" data-i18n-aria="annoColorAria">
+          <option value="all" data-i18n="annoAllColors">全部颜色</option>
+          <option value="yellow" data-i18n="colorYellow">黄色</option>
+          <option value="green" data-i18n="colorGreen">绿色</option>
+          <option value="pink" data-i18n="colorPink">粉色</option>
+          <option value="blue" data-i18n="colorBlue">蓝色</option>
+        </select>
+        <select id="anno-kind" aria-label="按类型筛选" data-i18n-aria="annoKindAria">
+          <option value="all" data-i18n="annoAllKinds">全部类型</option>
+          <option value="highlight" data-i18n="kindHighlight">高亮</option>
+          <option value="underline" data-i18n="underline">下划线</option>
+          <option value="comment" data-i18n="kindComment">有评论</option>
+          <option value="legacy" data-i18n="legacyAnno">旧批注</option>
+        </select>
+        <span id="anno-count" class="muted" aria-live="polite"></span>
+      </div>
       <div id="annotation-list"></div>
     </aside>
   </div>

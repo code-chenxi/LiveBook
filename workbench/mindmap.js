@@ -97,10 +97,17 @@ const MindmapCore = (() => {
     };
     return walk(raw, 0);
   }
+  /* 可见节点顺序（折叠子树不算），键盘上下/Home/End 按这个顺序走 */
+  function visibleOrder(root) {
+    const out = [];
+    const walk = (n) => { out.push(n.id); if (!n.collapsed) n.children.forEach(walk); };
+    walk(root);
+    return out;
+  }
   const pruneVersions = (list, keep = 20) =>
     [...list].sort((a, b) => b.createdAt - a.createdAt).slice(keep);
 
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, validateTree, pruneVersions };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -339,7 +346,26 @@ if (typeof document !== "undefined") (() => {
     view.y = Math.max(24, (stage.height - h * view.k) / 2);
     render();
   }
-  function select(id) { selected = id; render(); }
+  function select(id, focus) {
+    selected = id;
+    render();
+    if (!focus) return;
+    /* 焦点跟随：重渲染会销毁旧节点元素，键盘选中后把焦点还给新元素并确保在视口内 */
+    const pos = C.layout(cur.root).get(id);
+    const stage = $("#map-stage").getBoundingClientRect();
+    if (pos) {
+      const margin = 28;
+      const sx = view.x + pos.x * view.k, sy = view.y + pos.y * view.k;
+      const sw = pos.w * view.k, sh = pos.h * view.k;
+      if (sx < margin) view.x += margin - sx;
+      if (sy < margin) view.y += margin - sy;
+      if (sx + sw > stage.width - margin) view.x -= sx + sw - (stage.width - margin);
+      if (sy + sh > stage.height - margin) view.y -= sy + sh - (stage.height - margin);
+      render();
+    }
+    const el = document.querySelector(`.mm-node[data-id="${id}"]`);
+    if (el) el.focus({ preventScroll: true });
+  }
   function startEdit(id) {
     const el = document.querySelector(`.mm-node[data-id="${id}"]`);
     const hit = C.find(cur.root, id);
@@ -441,15 +467,24 @@ if (typeof document !== "undefined") (() => {
       else if (e.key === "Enter") { e.preventDefault(); addSibling(); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); }
       else if (e.key === "F2") { e.preventDefault(); startEdit(selected); }
+      else if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        const order = C.visibleOrder(cur.root);
+        select(e.key === "Home" ? order[0] : order[order.length - 1], true);
+      }
       else if (e.key.startsWith("Arrow")) {
         e.preventDefault();
         const hit = C.find(cur.root, selected);
         if (!hit) return;
-        if (e.key === "ArrowLeft" && hit.parent) select(hit.parent.id);
-        if (e.key === "ArrowRight" && hit.node.children.length) { hit.node.collapsed = false; select(hit.node.children[0].id); }
-        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && hit.parent) {
-          const sib = hit.parent.children[hit.index + (e.key === "ArrowUp" ? -1 : 1)];
-          if (sib) select(sib.id);
+        if (e.key === "ArrowLeft" && hit.parent) select(hit.parent.id, true);
+        if (e.key === "ArrowRight" && hit.node.children.length) {
+          if (hit.node.collapsed) { hit.node.collapsed = false; scheduleSave(false); }
+          select(hit.node.children[0].id, true);
+        }
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          const order = C.visibleOrder(cur.root);
+          const next = order[order.indexOf(selected) + (e.key === "ArrowUp" ? -1 : 1)];
+          if (next) select(next, true);
         }
       }
     });
