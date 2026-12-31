@@ -759,3 +759,20 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   .reader-layout { position: relative; }
   .reader-side { position: absolute; top: 0; bottom: 0; }
 }
+
+/* 迭代第二批：书架搜索排序 / 批注筛选 / 目录当前章节 */
+.shelf-tools { display: inline-flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.shelf-tools input, .shelf-tools select, .anno-tools input, .anno-tools select {
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font-size: 13px;
+}
+.shelf-tools input { min-width: 180px; }
+.anno-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.anno-tools input { flex: 1 1 130px; min-width: 0; }
+.anno-tools select { max-width: 108px; }
+#anno-count { font-size: 12px; }
+.outline-item { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; }
+.outline-item.current { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.outline-page { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.outline-item.current .outline-page { color: var(--accent); }
+.outline-title { min-width: 0; overflow-wrap: anywhere; }
