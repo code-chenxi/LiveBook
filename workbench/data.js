@@ -446,6 +446,7 @@ if (typeof document !== "undefined") (() => {
     if (!pending) return;
     const plan = C.planImport(pending.manifest, pending.existing, currentStrategy(), { fileIds: new Set(pending.fileMap.keys()) });
     const label = { merge: t("planMerge"), skip: t("planSkip"), replace: t("planReplace") }[plan.strategy];
+    $("#data-preview").classList.toggle("is-danger", plan.strategy === "replace");
     $("#data-plan-text").textContent = t("planText", label,
       Object.values(plan.write).reduce((n, r) => n + r.length, 0), plan.skipped) +
       (plan.skippedBooks ? " " + t("planSkippedBooks", plan.skippedBooks) : "");
