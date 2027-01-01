@@ -143,65 +143,106 @@ const MindmapCore = (() => {
   /* 手势判定：长按（静止够久）/ 双击（间隔够短且同节点） */
   const isLongPress = (ms, dist) => ms >= 480 && dist <= 10;
   const isDoubleTap = (gapMs, sameNode) => !!sameNode && gapMs >= 0 && gapMs <= 320;
-  /* 预览文字自适应：按节点宽反推字号，常见长度完整显示；
-     超长文本宁可截断加省略号，字号也不低于可读下限 7.5px，
-     不再缩成 5px 极小字（看不清等于没显示） */
-  function thumbTextFit(text, w, h, isRoot) {
-    const raw = String(text || "");
+  /* 预览文字多行换行：字号固定在可读下限以上（根 10.5 / 其余 9.5，
+     都是预览坐标系像素），长文本按节点宽逐行折，超过行数上限才在
+     末行省略。绝不为了塞下整句把字号压到 5-6px 单行截断。 */
+  function thumbTextFit(text, w, h, isRoot, maxLines = 4) {
+    const raw = String(text || "").replace(/\s+/g, " ").trim();
+    const fs = isRoot ? 10.5 : 9.5;
+    const lineH = fs * 1.28;
     const unit = (ch) => ch.charCodeAt(0) > 255 ? 1 : ch === " " ? 0.35 : 0.58;
-    const units = [...raw].reduce((n, ch) => n + unit(ch), 0) || 1;
-    const avail = Math.max(10, w - 7);
-    const minFs = isRoot ? 8 : 7.5;
-    let fs = Math.min(isRoot ? 11 : 10.5, avail / units, Math.max(minFs, h * 0.62));
-    fs = Math.max(minFs, fs);
-    if (units * fs <= avail + 0.5) return { fs, text: raw, full: true };
-    let used = 0, shown = "";
+    const cap = Math.max(2, (w - 10) / fs); /* 每行可容纳的字宽单位 */
+    const lines = [];
+    let line = "", used = 0;
     for (const ch of raw) {
-      if ((used + unit(ch) + 0.6) * fs > avail) break;
-      used += unit(ch); shown += ch;
+      const u = unit(ch);
+      if (used + u > cap && line) { lines.push(line.trimEnd()); line = ch === " " ? "" : ch; used = ch === " " ? 0 : u; }
+      else { line += ch; used += u; }
     }
-    return { fs, text: (shown || raw.slice(0, 1)) + "…", full: false };
+    if (line || !lines.length) lines.push(line);
+    let full = true;
+    if (lines.length > maxLines) {
+      full = false;
+      lines.length = maxLines;
+      let last = lines[maxLines - 1];
+      while (last && [...last].reduce((n, ch) => n + unit(ch), 0) + 0.6 > cap) last = last.slice(0, -1);
+      lines[maxLines - 1] = last + "…";
+    }
+    return { fs, lineH, lines, text: lines.join("\n"), full, h: lines.length * lineH + 9 };
   }
-  /* 列表缩略预览：真实布局缩进卡片盒。横向列距压缩、节点适当加宽，
-     子节点文字才有地方完整显示；分支色与编辑器一致 */
-  function thumbPreview(root, boxW = 248, boxH = 132) {
-    if (!root) return { nodes: [], edges: [], w: boxW, h: boxH };
-    /* 节点太多时只预览根 + 一级分支，文字才看得清，不挤成一团 */
-    const shallow = count(root) > 16;
-    const pos = layout(shallow ? { ...root, children: root.children.map((c) => ({ ...c, children: [] })) } : root);
-    const X = 0.58; /* 列距压缩系数：编辑器 252 列距在预览里太浪费 */
-    const maxDepth = Math.max(...[...pos.values()].map((p) => p.depth));
-    const maxX = Math.max(...[...pos.values()].map((p) => p.x * X + p.w * 1.18));
-    const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h));
-    const k = Math.min((boxW - 16) / maxX, (boxH - 16) / maxY, 0.85);
-    const ox = (boxW - maxX * k) / 2, oy = (boxH - maxY * k) / 2;
-    const nodes = [], edges = [], byId = new Map();
-    const walk = (n) => {
-      const p = pos.get(n.id);
-      if (!p) return;
-      const x = ox + p.x * X * k;
-      let w = Math.max(22, p.w * k * 1.18);
-      if (p.depth < maxDepth) { /* 不压到下一列 */
-        const nextX = ox + (p.x + COL) * X * k;
-        w = Math.min(w, Math.max(22, nextX - x - 9));
+  /* 列表缩略预览：预览专用布局，不再把编辑器节点等比缩小。
+     列宽按深度固定，节点高只由预览实际行数决定（无编辑器高度空白）；
+     内容太高时先减行数上限、再只留一级分支、再少留分支，
+     保证整图按接近 1:1 放进盒子、字号不被二次缩小，
+     相邻分支不会被长节点挤到底边。 */
+  function thumbPreview(root, boxW = 272, boxH = 140) {
+    if (!root) return { nodes: [], edges: [], w: boxW, h: boxH, k: 1 };
+    const COLW = { 0: [180], 1: [88, 176], 2: [68, 96, 96], 3: [56, 72, 72, 56] };
+    const GAPX = 6, GAPY = 7;
+    const build = (capLines, depthLimit, branchLimit) => {
+      const included = [];
+      const collect = (n, depth, branch) => {
+        included.push({ n, depth, branch });
+        if (n.collapsed || depth >= depthLimit) return;
+        const kids = depth === 0 ? n.children.slice(0, branchLimit) : n.children;
+        kids.forEach((c, i) => collect(c, depth + 1, depth === 0 ? i : branch));
+      };
+      collect(root, 0, -1);
+      const maxDepth = Math.max(...included.map((e) => e.depth));
+      const widths = COLW[Math.min(3, maxDepth)];
+      const xs = widths.map((_, i) => widths.slice(0, i).reduce((a, b) => a + b, 0) + i * GAPX);
+      const totalW = xs[xs.length - 1] + widths[widths.length - 1];
+      const sizeOf = new Map(), kidsOf = new Map();
+      for (const e of included) {
+        const fit = thumbTextFit(e.n.text, widths[Math.min(3, e.depth)], 0, e.depth === 0, e.depth === 0 ? 2 : capLines);
+        sizeOf.set(e.n.id, { fit, w: widths[Math.min(3, e.depth)], h: Math.max(22, fit.h) });
+        kidsOf.set(e.n.id, e.n.collapsed || e.depth >= depthLimit ? []
+          : (e.depth === 0 ? e.n.children.slice(0, branchLimit) : e.n.children));
       }
-      const node = { id: n.id, text: n.text, depth: p.depth, branch: p.branch,
-        x, y: oy + (p.y + p.h / 2) * k - Math.max(13, p.h * k * 1.15) / 2,
-        w, h: Math.max(13, p.h * k * 1.15) };
-      nodes.push(node); byId.set(n.id, node);
-      (n.collapsed || (shallow && n !== root) ? [] : n.children).forEach(walk);
-    };
-    walk(root);
-    const link = (n) => {
-      const a = byId.get(n.id);
-      if (!a) return;
-      (n.collapsed || (shallow && n !== root) ? [] : n.children).forEach((c) => {
-        const b = byId.get(c.id);
-        if (b) edges.push({ branch: b.branch, x1: a.x + a.w, y1: a.y + a.h / 2, x2: b.x, y2: b.y + b.h / 2 });
+      const subH = (n) => {
+        const kids = kidsOf.get(n.id);
+        const own = sizeOf.get(n.id).h;
+        return kids.length ? Math.max(own, kids.reduce((s, c) => s + subH(c), 0) + GAPY * (kids.length - 1)) : own;
+      };
+      const totalH = subH(root);
+      const nodes = [], edges = [], byId = new Map();
+      const place = (n, depth, branch, top) => {
+        const size = sizeOf.get(n.id), sh = subH(n);
+        const node = { id: n.id, text: n.text, depth, branch, x: xs[Math.min(3, depth)],
+          y: top + sh / 2 - size.h / 2, w: size.w, h: size.h,
+          lines: size.fit.lines, fs: size.fit.fs, lineH: size.fit.lineH, full: size.fit.full };
+        nodes.push(node); byId.set(n.id, node);
+        let y = top;
+        kidsOf.get(n.id).forEach((c, i) => {
+          place(c, depth + 1, depth === 0 ? i : branch, y);
+          y += subH(c) + GAPY;
+        });
+      };
+      place(root, 0, -1, 0);
+      const link = (n) => kidsOf.get(n.id).forEach((c) => {
+        const a = byId.get(n.id), b = byId.get(c.id);
+        if (a && b) edges.push({ branch: b.branch, x1: a.x + a.w, y1: a.y + a.h / 2, x2: b.x, y2: b.y + b.h / 2 });
         link(c);
       });
+      link(root);
+      return { nodes, edges, totalW, totalH };
     };
-    link(root);
+    const baseDepth = count(root) > 16 ? 1 : 3;
+    const attempts = [
+      [4, baseDepth, Infinity], [3, baseDepth, Infinity], [2, baseDepth, Infinity],
+      [2, 1, Infinity], [2, 1, 6], [2, 1, 5], [2, 1, 4], [2, 1, 3], [2, 1, 2],
+    ];
+    let built = null;
+    for (const [cap, dl, bl] of attempts) {
+      built = build(cap, dl, bl);
+      if (built.totalH <= boxH - 12) break;
+    }
+    const k = Math.min(1, (boxW - 12) / built.totalW, (boxH - 12) / built.totalH);
+    const ox = (boxW - built.totalW * k) / 2, oy = (boxH - built.totalH * k) / 2;
+    const nodes = built.nodes.map((n) => ({ ...n, x: ox + n.x * k, y: oy + n.y * k,
+      w: n.w * k, h: n.h * k, fs: n.fs * k, lineH: n.lineH * k }));
+    const edges = built.edges.map((e) => ({ branch: e.branch,
+      x1: ox + e.x1 * k, y1: oy + e.y1 * k, x2: ox + e.x2 * k, y2: oy + e.y2 * k }));
     return { nodes, edges, w: boxW, h: boxH, k };
   }
 
@@ -368,11 +409,11 @@ if (typeof document !== "undefined") (() => {
       const thumb = `<span class="map-thumb" aria-hidden="true"><svg viewBox="0 0 ${pv.w} ${pv.h}" preserveAspectRatio="xMidYMid meet">${
         pv.edges.map((e) => `<path d="M${e.x1.toFixed(1)} ${e.y1.toFixed(1)} C${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y1.toFixed(1)}, ${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y2.toFixed(1)}, ${e.x2.toFixed(1)} ${e.y2.toFixed(1)}" fill="none" stroke="${C.branchColor(e.branch)}" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>`).join("")}${
         pv.nodes.map((n) => { const root = n.depth === 0;
-          const fit = C.thumbTextFit(n.text, n.w, n.h, root);
-          const fs = fit.fs;
-          const show = root || (n.w >= 20 && n.h > 11);
-          return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? "var(--primary)" : C.branchColor(n.branch)}${root ? ";fill:var(--primary);stroke:var(--primary)" : ""}"/>${
-          show ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${esc(fit.text)}</text>` : ""}</g>`; }).join("")
+          const lines = n.lines && n.lines.length ? n.lines : [n.text];
+          const cx = (n.x + n.w / 2).toFixed(1);
+          const tspans = lines.map((ln, i) =>
+            `<tspan x="${cx}" dy="${(i === 0 ? -(lines.length - 1) * n.lineH / 2 : n.lineH).toFixed(1)}">${esc(ln)}</tspan>`).join("");
+          return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? "var(--primary)" : C.branchColor(n.branch)}${root ? ";fill:var(--primary);stroke:var(--primary)" : ""}"/><text x="${cx}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${n.fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${tspans}</text></g>`; }).join("")
       }</svg></span>`;
       /* 分支名只在左侧预览里出现一次，右侧不再用标签重复一遍 */
       return `
