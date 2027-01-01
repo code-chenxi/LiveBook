@@ -2741,3 +2741,198 @@ body.lb-dialog-open { overflow: hidden; }
 .detail-ocr-head .ic-svg { width: 16px; height: 16px; }
 .detail-ocr-row { margin-top: 6px; }
 .detail-ocr-row .book-ocr-status { font-size: 13px; color: var(--text); }
+
+/* ============================================================
+   书架重做（对标微信读书）：暖纸底、纯标题、搜索胶囊+导入按钮、
+   书封书脊与柔影、书名下进度小字、无封面字封面。移动优先。
+   ============================================================ */
+body:has(#library:not([hidden])) { background: #f7f5f0; }
+[data-theme="dark"] body:has(#library:not([hidden])) { background: #121110; }
+body:has(#library:not([hidden])) .topbar { background: color-mix(in srgb, #f7f5f0 88%, transparent); }
+[data-theme="dark"] body:has(#library:not([hidden])) .topbar { background: color-mix(in srgb, #121110 88%, transparent); }
+#library {
+  max-width: 1080px; padding-top: 26px;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+#library button, #library input, #library select { font-family: inherit; }
+#library .library-head { display: block; }
+.shelf-title-row { display: flex; align-items: center; gap: 12px; }
+#library .library-head h1 {
+  display: block; margin: 0; font-size: 30px; font-weight: 700;
+  letter-spacing: .01em; line-height: 1.2; color: var(--text);
+}
+.shelf-count { color: var(--muted); font-size: 13px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.shelf-import-btn {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+  height: 38px; padding: 0 18px; border: 0; border-radius: 999px;
+  background: var(--primary); color: var(--primary-ink);
+  font-size: 14px; font-weight: 600; cursor: pointer; flex: none;
+  transition: opacity .15s, transform .15s;
+}
+.shelf-import-btn:hover { opacity: .88; }
+.shelf-import-btn:active { transform: scale(.97); }
+.shelf-import-btn:disabled { opacity: .5; cursor: wait; }
+.shelf-import-btn.dragging { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.shelf-import-btn .ic-svg { width: 16px; height: 16px; }
+.shelf-toolbar {
+  display: flex; align-items: center; gap: 18px; margin-top: 20px;
+}
+.shelf-search-wrap {
+  display: flex; align-items: center; gap: 8px; flex: 0 1 420px; min-width: 0;
+  height: 40px; padding: 0 16px; border-radius: 999px;
+  background: #ece9e2; color: var(--muted);
+  transition: background .15s, box-shadow .15s;
+}
+[data-theme="dark"] .shelf-search-wrap { background: #232120; }
+.shelf-search-wrap:focus-within { background: var(--bg); box-shadow: 0 0 0 1.5px var(--border), 0 4px 16px rgba(60,50,30,.08); }
+.shelf-search-wrap[hidden] { display: none; }
+.shelf-search-wrap .ic-svg { width: 17px; height: 17px; flex: none; }
+#library #shelf-search {
+  flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0;
+  background: transparent; color: var(--text); font-size: 14px;
+}
+.shelf-subbar { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.shelf-subbar[hidden] { display: none; }
+#library .readmode-label {
+  display: inline-flex; align-items: center; gap: 2px;
+  color: var(--muted); font-size: 13px; white-space: nowrap;
+}
+#library .shelf-subbar select {
+  height: 34px; padding: 0 4px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 13px; cursor: pointer;
+}
+#library .shelf-subbar select:hover, #library .shelf-subbar select:focus { color: var(--text); outline: none; }
+#library .import-bar-wrap { margin-top: 14px; }
+#library .import-progress, #library .ocr-job-panel {
+  border: 0; border-radius: 16px; background: var(--bg);
+  box-shadow: 0 1px 2px rgba(60,50,30,.06), 0 10px 28px rgba(60,50,30,.08);
+}
+[data-theme="dark"] #library .import-progress,
+[data-theme="dark"] #library .ocr-job-panel { background: #1c1a19; box-shadow: none; border: 1px solid var(--border); }
+
+/* 书封网格：无卡片框，书本身就是视觉主体 */
+#library .book-grid {
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 36px 28px; margin-top: 30px; align-items: start;
+}
+#library .book-grid.dragging { outline: 2px dashed var(--accent); outline-offset: 10px; border-radius: 16px; }
+#library .book-cover {
+  aspect-ratio: 72 / 100; border: 0; border-radius: 3px 8px 8px 3px;
+  background: #e9e5dc;
+  box-shadow: 0 1px 2px rgba(60,50,30,.14), 0 10px 20px -8px rgba(60,50,30,.32);
+  transition: transform .2s ease, box-shadow .2s ease;
+}
+[data-theme="dark"] #library .book-cover {
+  background: #262320;
+  box-shadow: 0 1px 2px rgba(0,0,0,.55), 0 12px 24px -8px rgba(0,0,0,.65);
+}
+#library .book-cover::before { /* 书脊：左缘压痕 + 高光 */
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 9px; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, rgba(0,0,0,.20), rgba(0,0,0,.05) 45%, rgba(255,255,255,.16) 72%, rgba(0,0,0,.05));
+  border-right: 1px solid rgba(0,0,0,.08);
+}
+#library .book-cover::after { /* 封面内描边与上下微影，不再是整片高光 */
+  background: linear-gradient(180deg, rgba(255,255,255,.10), transparent 12%, transparent 88%, rgba(0,0,0,.08));
+  box-shadow: inset 0 0 0 1px rgba(60,50,30,.10);
+  border-radius: inherit;
+}
+@media (hover: hover) {
+  #library .book-open:hover .book-cover, #library .book-open:focus-visible .book-cover {
+    transform: translateY(-4px);
+    box-shadow: 0 2px 4px rgba(60,50,30,.12), 0 20px 34px -10px rgba(60,50,30,.38);
+  }
+}
+#library .book-open:active .book-cover { transform: translateY(-1px) scale(.995); }
+#library .book-cover-fallback {
+  display: flex; flex-direction: column; height: 100%; padding: 16px 14px 13px 20px;
+  text-align: left; align-items: flex-start;
+  background: hsl(var(--cover-hue, 36) 38% 88%);
+  color: hsl(var(--cover-hue, 36) 32% 27%);
+}
+#library .fallback-title {
+  font-size: 17px; font-weight: 700; line-height: 1.45; letter-spacing: .02em;
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+}
+#library .fallback-publisher {
+  margin-top: auto; font-size: 11px; line-height: 1.4; opacity: .75;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+#library .book-title {
+  margin-top: 11px; padding: 0; min-height: 2.8em;
+  font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--text);
+}
+#library .book-meta-line {
+  display: block; margin-top: 3px; font-size: 12px; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#library .skeleton-cover { aspect-ratio: 72 / 100; border-radius: 3px 8px 8px 3px; }
+/* OCR 状态行收成一行小字 + 小按钮，不再三层堆叠 */
+#library .book-ocr-row { margin-top: 7px; }
+#library .book-ocr-status { font-size: 11.5px; }
+#library .book-ocr-btn {
+  margin-top: 5px; padding: 3px 9px; font-size: 11.5px;
+  background: transparent; border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+#library .book-ocr-track { height: 3px; }
+
+/* 空状态：无虚线盒子，图标圆 + 一句文案 + 导入按钮 */
+#library .library-page .empty, #library #book-empty {
+  border: 0; background: transparent; box-shadow: none;
+  max-width: 440px; padding: 10px 20px 0; font-size: 15px; color: var(--muted); line-height: 1.7;
+}
+#library #book-empty::before {
+  width: 88px; height: 88px; margin-bottom: 18px; border: 0;
+  background: #edeae3; background-size: 44px;
+  box-shadow: inset 0 0 0 1px rgba(60,50,30,.06);
+}
+[data-theme="dark"] #library #book-empty::before { background-color: #232120; }
+#library .empty-import-btn { margin: 18px auto 4px; height: 44px; padding: 0 26px; font-size: 15px; }
+#library .empty-tip { margin-top: 14px; font-size: 13px; }
+#library .quick-row { margin-top: 8px; }
+#library .quick-row a {
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 13px; font-weight: 500; padding: 8px 12px;
+}
+#library .quick-row a:hover { color: var(--text); }
+#library .quick-row .ic-svg { color: var(--muted); width: 15px; height: 15px; }
+#library #book-no-match { border: 0; background: transparent; }
+
+@media (max-width: 820px) {
+  #library { padding: 14px 20px 40px; }
+  #library .library-head h1 { display: block; font-size: 28px; }
+  .shelf-count { display: none; }
+  .shelf-import-btn { height: 36px; padding: 0 16px; }
+  .shelf-toolbar { flex-direction: column; align-items: stretch; gap: 6px; margin-top: 16px; }
+  .shelf-search-wrap { flex: none; height: 42px; }
+  #library #shelf-search { font-size: 15px; }
+  .shelf-subbar { margin-left: 0; justify-content: flex-end; }
+  #library .book-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 28px 16px; margin-top: 22px;
+  }
+  #library .book-title { font-size: 13px; margin-top: 9px; }
+  #library .fallback-title { font-size: 14.5px; }
+  #library .book-cover-fallback { padding: 13px 11px 11px 17px; }
+  #library .quick-row { display: flex; justify-content: center; }
+  #library .quick-row a { flex: none; flex-direction: row; padding: 8px 10px; font-size: 13px; }
+}
+@media (max-width: 380px) {
+  #library { padding-left: 16px; padding-right: 16px; }
+  #library .book-grid { gap: 24px 12px; }
+  #library .book-title { font-size: 12.5px; }
+}
+/* 书架截图自查修正：字封面铺满封面，下拉去原生盒子 */
+#library .book-cover { display: block; }
+#library .book-cover-fallback { width: 100%; box-sizing: border-box; }
+#library .shelf-subbar select {
+  appearance: none; -webkit-appearance: none; padding-right: 16px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 2px center; background-size: 12px;
+}
+@media (max-width: 820px) {
+  #library .readmode-label {
+    height: auto; padding-left: 0; background: transparent; border: 0; border-radius: 0;
+  }
+  #library .shelf-subbar select { height: 34px; width: auto; }
+}

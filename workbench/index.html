@@ -70,29 +70,35 @@
 
 <main id="library" class="page library-page">
   <section class="library-head">
-    <h1><span class="page-ic" data-icon="library" aria-hidden="true"></span> <span data-i18n="navLibrary">书架</span></h1>
-    <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点一本书看详情和进度。</p>
+    <div class="shelf-title-row">
+      <h1><span data-i18n="navLibrary">书架</span></h1>
+      <span id="shelf-count" class="shelf-count"></span>
+      <button type="button" id="import-btn" class="shelf-import-btn" data-i18n-title="importHint" title="点击选择，或把文件拖进来">
+        <span class="ic" data-icon="plus" aria-hidden="true"></span><span data-i18n="importBook">导入</span>
+      </button>
+    </div>
     <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
-    <span class="shelf-tools">
-      <label class="readmode-label"><span data-i18n="readModeLabel">阅读模式</span>
-        <select id="shelf-readmode" aria-label="阅读模式" data-i18n-aria="readModeLabel">
-          <option value="single" data-i18n="modeSingle">单页</option>
-          <option value="scroll" data-i18n="modeScroll">连续</option>
-        </select>
+    <div class="shelf-toolbar">
+      <label class="shelf-search-wrap">
+        <span class="ic" data-icon="search" aria-hidden="true"></span>
+        <input id="shelf-search" type="search" placeholder="搜索书架" data-i18n-ph="shelfSearchPh" aria-label="搜索书架" data-i18n-aria="shelfSearchAria" autocomplete="off" disabled>
       </label>
-      <input id="shelf-search" type="search" placeholder="搜索书名…" data-i18n-ph="shelfSearchPh" aria-label="搜索书架" data-i18n-aria="shelfSearchAria" autocomplete="off" disabled>
-      <select id="shelf-sort" aria-label="书架排序" data-i18n-aria="shelfSortAria" disabled>
-        <option value="recent" data-i18n="sortRecent">最近阅读</option>
-        <option value="title" data-i18n="sortTitle">书名</option>
-        <option value="progress" data-i18n="sortProgress">阅读进度</option>
-      </select>
-    </span>
+      <span class="shelf-subbar">
+        <label class="readmode-label"><span data-i18n="readModeLabel">阅读模式</span>
+          <select id="shelf-readmode" aria-label="阅读模式" data-i18n-aria="readModeLabel">
+            <option value="single" data-i18n="modeSingle">单页</option>
+            <option value="scroll" data-i18n="modeScroll">连续</option>
+          </select>
+        </label>
+        <select id="shelf-sort" aria-label="书架排序" data-i18n-aria="shelfSortAria" disabled>
+          <option value="recent" data-i18n="sortRecent">最近阅读</option>
+          <option value="title" data-i18n="sortTitle">书名</option>
+          <option value="progress" data-i18n="sortProgress">阅读进度</option>
+        </select>
+      </span>
+    </div>
   </section>
   <section class="import-bar-wrap">
-    <button type="button" id="import-btn" class="import-bar">
-      <span class="ic" data-icon="import" aria-hidden="true"></span><span data-i18n="importPdf">导入 PDF</span>
-      <span class="import-bar-hint" data-i18n="importHint">点击选择，或把文件拖进来</span>
-    </button>
     <div id="import-progress" class="import-progress" hidden aria-live="polite">
       <div class="import-progress-head">
         <span id="import-progress-name" class="import-progress-name"></span>
@@ -124,7 +130,7 @@
   </section>
   <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的。导入第一本 PDF，进度、批注和笔记都会存在这里。</p>
-  <div class="empty-extra" data-for="book-empty"><p class="empty-tip" data-i18n="bookEmptyTip"></p><nav class="quick-row"><a href="#/mindmaps"><span class="ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="quickToMaps"></span></a><a href="#/labs"><span class="ic" data-icon="flask" aria-hidden="true"></span><span data-i18n="quickToLabs"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
+  <div class="empty-extra" data-for="book-empty"><button type="button" id="empty-import-btn" class="shelf-import-btn empty-import-btn"><span class="ic" data-icon="plus" aria-hidden="true"></span><span data-i18n="importPdf">导入 PDF</span></button><p class="empty-tip" data-i18n="bookEmptyTip"></p><nav class="quick-row"><a href="#/mindmaps"><span class="ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="quickToMaps"></span></a><a href="#/labs"><span class="ic" data-icon="flask" aria-hidden="true"></span><span data-i18n="quickToLabs"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
   <p id="book-no-match" class="empty" hidden data-i18n="bookNoMatch">没有匹配的书，换个关键词试试。</p>
 </main>
 
