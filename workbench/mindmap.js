@@ -692,7 +692,11 @@ if (typeof document !== "undefined") (() => {
     $("#lab-editor").hidden = true;
     $("#mindmaps").hidden = viewName !== "list";
     $("#map-editor").hidden = viewName !== "editor";
-    document.querySelectorAll(".topnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === "mindmap"));
+    document.querySelectorAll(".topnav a").forEach((a) => {
+      const on = a.dataset.nav === "mindmap";
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     if (viewName === "list") {
       document.title = t("mindmapsTitle") + " · LiveBook";
       renderList().catch((e) => { $("#map-empty").hidden = false; $("#map-empty").textContent = t("listLoadFailed", e.message); });

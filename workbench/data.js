@@ -558,7 +558,11 @@ if (typeof document !== "undefined") (() => {
     for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor", "labs", "lab-editor"])
       $("#" + id).hidden = true;
     $("#data").hidden = false;
-    document.querySelectorAll(".topnav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === "data"));
+    document.querySelectorAll(".topnav a").forEach((a) => {
+      const on = a.dataset.nav === "data";
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     document.title = t("dataTitle") + " · LiveBook";
     syncButtonLabels();
     renderOverview().catch((e) => { $("#data-status").textContent = t("listLoadFailed", e.message); });

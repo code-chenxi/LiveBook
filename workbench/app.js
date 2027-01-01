@@ -143,7 +143,20 @@ const DocCore = (() => {
     if (fullLength != null && fullLength > text.length && !text.endsWith("…")) return text + "…";
     return text;
   }
-  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText };
+  /* 路由分类：非文档路由首屏不等文档索引，深链直达书架/导图/实验/数据 */
+  function routeKind(hash) {
+    const h = String(hash || "");
+    if (h === "#/library") return "library";
+    if (h === "#/mindmaps") return "mindmaps";
+    if (h === "#/data") return "data";
+    if (h === "#/labs") return "labs";
+    if (/^#\/lab\//.test(h)) return "lab";
+    if (/^#\/mindmap\//.test(h)) return "mindmap";
+    if (/^#\/book\//.test(h)) return "book";
+    if (/^#\/doc\//.test(h)) return "doc";
+    return "home";
+  }
+  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
 
@@ -154,6 +167,8 @@ const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k
 const { esc, renderMarkdown, highlightHtml, searchSnippet } = DocCore;
 let docs = [];
 let docCount = 0;
+let docsLoaded = false;
+let docsFailed = false;
 let activeGroup = "全部"; // 内部哨兵值，显示文案走 i18n
 let query = "";
 let docMissing = false;
@@ -279,6 +294,9 @@ function moveKbd(delta) {
 async function route() {
   const seq = ++routeSeq;
   saveScrollMemory();
+  /* 非文档页不等文档索引：深链首屏立即打开并收起加载骨架 */
+  if (DocCore.routeKind(location.hash) !== "doc" && DocCore.routeKind(location.hash) !== "home")
+    $("#page-loading").hidden = true;
   if (location.hash === "#/library") { window.LiveBookLibrary?.show("library"); return; }
   if (location.hash === "#/mindmaps") { window.LiveBookMindmap?.show("list"); return; }
   if (location.hash === "#/data") { window.LiveBookData?.show(); return; }
@@ -298,7 +316,20 @@ async function route() {
     return;
   }
   window.LiveBookLibrary?.show("doc");
+  if (!docsLoaded) {
+    /* 索引还没回来先显示骨架，不误报文档不存在；索引就绪后 boot 会再路由一次 */
+    $("#article").innerHTML = `<div class="article-skeleton" role="status" aria-label="${esc(t("loading"))}">` +
+      `<div class="skeleton skeleton-title"></div><div class="skeleton skeleton-line"></div>` +
+      `<div class="skeleton skeleton-line short"></div></div>`;
+    $("#toc").innerHTML = "";
+    return;
+  }
   const path = decodeURI(match[1]);
+  if (docsFailed) {
+    $("#article").innerHTML = `<p>${esc(t("docLoadFailed"))}</p>`;
+    $("#toc").innerHTML = "";
+    return;
+  }
   const doc = docs.find((d) => d.path === path) || docs.find((d) => d.path.endsWith("/" + path));
   if (!doc) {
     docMissing = true;
@@ -404,20 +435,27 @@ document.addEventListener("keydown", (e) => {
 function renderStats() {
   if (docCount) $("#stats").textContent = t("docsStats", docCount);
 }
+/* 深链非文档页：等其余 defer 脚本执行完就立即路由，不等 index.json */
+if (!["doc", "home"].includes(DocCore.routeKind(location.hash)))
+  setTimeout(route, 0);
 fetch("index.json")
   .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
   .then((data) => {
     docs = data.docs;
     docCount = data.count;
+    docsLoaded = true;
     renderStats();
     renderGroups();
     renderList();
-    route();
+    /* 非文档页已经打开就不重复路由（避免重开书籍/导图/实验） */
+    if (["doc", "home"].includes(DocCore.routeKind(location.hash))) route();
     $("#page-loading").hidden = true;
   })
   .catch(() => {
+    docsLoaded = true;
+    docsFailed = true;
     $("#stats").textContent = t("docsLoadFailed");
-    route();
+    if (["doc", "home"].includes(DocCore.routeKind(location.hash))) route();
     $("#page-loading").hidden = true;
   });
 window.addEventListener("hashchange", route);
