@@ -2642,3 +2642,26 @@ body.lb-dialog-open { overflow: hidden; }
   }
   .global-results { min-width: 0; }
 }
+
+/* 导图节点拖动：直接拖、跟手、落点吸附（#81） */
+.mm-node {
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; cursor: grab;
+}
+.map-stage.mm-dragging, .map-stage.mm-dragging .mm-node { cursor: grabbing; }
+.mm-node.dragging { z-index: 9; }
+.mm-node.drag-follower { opacity: .82; z-index: 8; }
+.mm-node.drag-settle { transition: transform .17s ease; }
+.mm-node.drop-child {
+  border-color: #10b981;
+  box-shadow: 0 0 0 4px rgba(16,185,129,.4), 0 8px 22px rgba(16,185,129,.25);
+}
+.mm-node.drop-before { box-shadow: 0 -5px 0 #10b981, 0 8px 22px rgba(16,185,129,.2); }
+.mm-node.drop-after { box-shadow: 0 5px 0 #10b981, 0 8px 22px rgba(16,185,129,.2); }
+.mm-drop-hint {
+  position: absolute; z-index: 30; pointer-events: none;
+  padding: 6px 12px; border-radius: 999px;
+  background: #059669; color: #fff;
+  font-size: 13px; font-weight: 650; white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(5,150,105,.4);
+}

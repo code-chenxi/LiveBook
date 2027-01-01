@@ -271,10 +271,34 @@ const MindmapCore = (() => {
   const pruneVersions = (list, keep = 20) =>
     [...list].sort((a, b) => b.createdAt - a.createdAt).slice(keep);
 
-  /* 拖拽纯逻辑：触摸手指粗，阈值比鼠标大，避免点选误拖 */
-  const dragThreshold = (pointerType) => pointerType === "touch" ? 10 : pointerType === "pen" ? 6 : 5;
+  /* 拖拽纯逻辑：阈值要小到一拖就动。旧触摸阈值 10px 又叠加长按菜单，
+     慢拖时菜单先弹出来把拖拽取消，用户感觉就是节点拖不动 */
+  const dragThreshold = (pointerType) => pointerType === "touch" ? 6 : pointerType === "pen" ? 5 : 4;
   /* 落点模式：目标节点上部=同级前，中部=子节点，下部=同级后 */
-  const dropMode = (ratio) => ratio < 0.28 ? "before" : ratio > 0.72 ? "after" : "child";
+  const dropMode = (ratio) => ratio < 0.3 ? "before" : ratio > 0.7 ? "after" : "child";
+  /* 就近吸附落点：手指会遮住目标，只认指针正压着的节点太难拖。
+     在吸附半径内取离节点矩形最近的一个，模式按指针在目标高度中的位置算；
+     根节点没有同级，落到它身上恒为子节点 */
+  function pickDropTarget(candidates, x, y, radius = 64) {
+    let best = null;
+    for (const c of candidates || []) {
+      const dx = x < c.left ? c.left - x : x > c.right ? x - c.right : 0;
+      const dy = y < c.top ? c.top - y : y > c.bottom ? y - c.bottom : 0;
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius) continue;
+      if (!best || dist < best.dist) {
+        const ratio = c.bottom > c.top ? Math.max(0, Math.min(1, (y - c.top) / (c.bottom - c.top))) : 0.5;
+        best = { id: c.id, mode: c.isRoot ? "child" : dropMode(ratio), dist };
+      }
+    }
+    return best ? { id: best.id, mode: best.mode } : null;
+  }
+  /* 拖动时整棵子树跟随的节点 id（含自身，折叠子树不可见不跟） */
+  function subtreeIds(node) {
+    const out = [node.id];
+    if (!node.collapsed) node.children.forEach((c) => out.push(...subtreeIds(c)));
+    return out;
+  }
   /* 拖到画布边缘自动平移：返回每帧应平移的像素（指针贴边越近越快，上限封顶） */
   function edgePanDelta(x, y, rect, margin = 48, maxStep = 14) {
     const step = (dist) => Math.min(maxStep, Math.max(0, (margin - dist) / margin) * maxStep);
@@ -323,7 +347,7 @@ const MindmapCore = (() => {
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -737,71 +761,142 @@ if (typeof document !== "undefined") (() => {
   let cancelActiveDrag = null;
   function startDrag(e, el) {
     if (e.button !== 0 || activePointer !== null) return;
+    if (e.target.closest(".mm-toggle, .mm-edit")) return;
     activePointer = e.pointerId;
     const id = el.dataset.id;
+    const hit = C.find(cur.root, id);
+    if (!hit) { activePointer = null; return; }
+    const isRoot = !hit.parent;
     select(id); // 只切换 class，el 不会被销毁
+    /* 指针捕获：手指滑出节点/画布也不丢 move/up，移动端拖动不中断 */
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
     const startX = e.clientX, startY = e.clientY;
     const viewStart = { x: view.x, y: view.y };
     const threshold = C.dragThreshold(e.pointerType);
-    let dragging = false, target = null, cancelled = false;
+    const subtree = new Set(C.subtreeIds(hit.node));
+    const followers = [...document.querySelectorAll(".mm-node")]
+      .filter((n) => subtree.has(n.dataset.id));
+    let dragging = false, target = null, cancelled = false, finished = false;
+    let lastX = startX, lastY = startY, panRaf = 0;
     const downAt = Date.now();
+    /* 长按菜单只认静止长按；一旦移动超过拖动阈值立即取消计时，
+       慢拖不会被菜单抢走（旧逻辑 500ms 菜单取消拖拽是拖不动的主因之一） */
     let longTimer = setTimeout(() => {
       if (!dragging && C.isLongPress(Date.now() - downAt, Math.hypot(lastX - startX, lastY - startY))) {
         if (navigator.vibrate) navigator.vibrate(12);
         finish(false);
         openContextMenu(id, lastX, lastY);
       }
-    }, 500);
-    let lastX = startX, lastY = startY, panRaf = 0;
+    }, 560);
+    /* 落点提示条：拖动中实时告诉用户松手会发生什么 */
+    const hint = document.createElement("div");
+    hint.className = "mm-drop-hint";
+    hint.hidden = true;
+    $("#map-stage").appendChild(hint);
     const paint = () => {
+      if (isRoot) {
+        /* 中心节点没有父级可换，拖它就是拖整张图平移，不回弹 */
+        view.x = viewStart.x + (lastX - startX);
+        view.y = viewStart.y + (lastY - startY);
+        viewTouched = true;
+        applyView();
+        return;
+      }
       /* 边缘自动平移改了 view，节点位移要扣掉平移量才跟得住指针 */
       const dx = (lastX - startX - (view.x - viewStart.x)) / view.k;
       const dy = (lastY - startY - (view.y - viewStart.y)) / view.k;
-      el.style.transform = `translate(${dx}px, ${dy}px)`;
-      target = null;
-      document.querySelectorAll(".mm-node").forEach((n) => n.classList.remove("drop-child", "drop-before", "drop-after"));
-      for (const n of document.querySelectorAll(".mm-node")) {
-        if (n === el) continue;
-        const r = n.getBoundingClientRect();
-        if (lastX < r.left - 8 || lastX > r.right + 8 || lastY < r.top - 6 || lastY > r.bottom + 6) continue;
-        const mode = C.dropMode((lastY - r.top) / r.height);
-        if (mode !== "child" && n.dataset.id === cur.root.id) continue;
-        if (C.isDescendant(C.find(cur.root, id).node, n.dataset.id)) continue;
-        target = { id: n.dataset.id, mode };
-        n.classList.add("drop-" + mode);
-        break;
+      followers.forEach((n) => {
+        n.style.transform = `translate(${dx}px, ${dy}px)${n === el ? " scale(1.04)" : ""}`;
+      });
+      const candidates = [...document.querySelectorAll(".mm-node")]
+        .filter((n) => !subtree.has(n.dataset.id))
+        .map((n) => {
+          const r = n.getBoundingClientRect();
+          return { id: n.dataset.id, left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+            isRoot: n.dataset.id === cur.root.id };
+        });
+      const next = C.pickDropTarget(candidates, lastX, lastY, e.pointerType === "touch" ? 72 : 56);
+      const changed = JSON.stringify(next) !== JSON.stringify(target);
+      target = next;
+      document.querySelectorAll(".mm-node").forEach((n) =>
+        n.classList.remove("drop-child", "drop-before", "drop-after"));
+      if (target) {
+        const n = document.querySelector(`.mm-node[data-id="${target.id}"]`);
+        if (n) n.classList.add("drop-" + target.mode);
+        const stage = $("#map-stage").getBoundingClientRect();
+        hint.textContent = t(target.mode === "child" ? "dropAsChild"
+          : target.mode === "before" ? "dropBefore" : "dropAfter");
+        hint.hidden = false;
+        hint.style.left = Math.max(8, Math.min(lastX - stage.left + 14, stage.width - 150)) + "px";
+        hint.style.top = Math.max(8, Math.min(lastY - stage.top - 44, stage.height - 48)) + "px";
+        if (changed && e.pointerType === "touch" && navigator.vibrate) navigator.vibrate(6);
+      } else {
+        hint.hidden = true;
       }
     };
     const edgeLoop = () => {
       panRaf = 0;
-      if (!dragging || cancelled) return;
+      if (!dragging || cancelled || isRoot) return;
       const rect = $("#map-stage").getBoundingClientRect();
-      const { dx, dy } = C.edgePanDelta(lastX, lastY, rect);
-      if (dx || dy) { view.x += dx; view.y += dy; applyView(); paint(); }
+      const { dx, dy } = C.edgePanDelta(lastX, lastY, rect, 64, 18);
+      if (dx || dy) { view.x += dx; view.y += dy; viewTouched = true; applyView(); paint(); }
       panRaf = requestAnimationFrame(edgeLoop);
     };
     const move = (ev) => {
       if (ev.pointerId !== activePointer) return;
       lastX = ev.clientX; lastY = ev.clientY;
-      if (Math.hypot(lastX - startX, lastY - startY) > 10) clearTimeout(longTimer);
-      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < threshold) return;
-      if (!dragging) { dragging = true; el.classList.add("dragging"); panRaf = requestAnimationFrame(edgeLoop); }
+      const dist = Math.hypot(lastX - startX, lastY - startY);
+      if (dist > threshold) clearTimeout(longTimer);
+      if (!dragging && dist < threshold) return;
+      if (!dragging) {
+        dragging = true;
+        el.classList.add("dragging");
+        followers.forEach((n) => { if (n !== el) n.classList.add("drag-follower"); });
+        $("#map-stage").classList.add("mm-dragging");
+        if (e.pointerType === "touch" && navigator.vibrate) navigator.vibrate(8);
+        panRaf = requestAnimationFrame(edgeLoop);
+      }
+      if (ev.cancelable) ev.preventDefault();
       paint();
     };
     const finish = (commit) => {
+      if (finished) return;
+      finished = true;
       clearTimeout(longTimer);
       cancelActiveDrag = null;
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", cancel);
       document.removeEventListener("keydown", onKey, true);
+      el.removeEventListener("lostpointercapture", cancel);
       if (panRaf) cancelAnimationFrame(panRaf);
-      activePointer = null;
-      el.classList.remove("dragging");
-      el.style.transform = "";
-      document.querySelectorAll(".mm-node").forEach((n) => n.classList.remove("drop-child", "drop-before", "drop-after"));
-      if (dragging && commit && target) { recordHistory(); if (C.move(cur.root, id, target.id, target.mode)) scheduleSave(true); else { hist.past.pop(); updateUndoButtons(); } }
-      if (dragging) render();
+      hint.remove();
+      $("#map-stage").classList.remove("mm-dragging");
+      document.querySelectorAll(".mm-node").forEach((n) =>
+        n.classList.remove("drop-child", "drop-before", "drop-after"));
+      const settle = () => {
+        if (activePointer === e.pointerId) activePointer = null;
+        followers.forEach((n) => {
+          n.classList.remove("dragging", "drag-follower", "drag-settle");
+          n.style.transform = "";
+        });
+        if (dragging && commit && target && !isRoot) {
+          recordHistory();
+          if (C.move(cur.root, id, target.id, target.mode)) scheduleSave(true);
+          else { hist.past.pop(); updateUndoButtons(); }
+        }
+        if (dragging && !isRoot) render();
+      };
+      if (dragging && !isRoot) {
+        /* 松手吸附：有落点短暂停顿后落位，无落点平滑滑回原位 */
+        followers.forEach((n) => n.classList.add("drag-settle"));
+        if (!(commit && target)) {
+          followers.forEach((n) => { n.style.transform = ""; });
+        }
+        setTimeout(settle, commit && target ? 90 : 170);
+      } else {
+        settle();
+      }
     };
     const up = (ev) => {
       if (ev.pointerId !== activePointer) return;
@@ -815,14 +910,17 @@ if (typeof document !== "undefined") (() => {
         } else { startDrag._lastTapAt = now; startDrag._lastTapId = id; }
       }
     };
-    const cancel = (ev) => { if (ev.pointerId === activePointer) { cancelled = true; finish(false); } };
+    const cancel = (ev) => {
+      if (ev.pointerId === activePointer) { cancelled = true; finish(false); }
+    };
     const onKey = (ev) => {
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancelled = true; finish(false); }
     };
-    document.addEventListener("pointermove", move);
+    document.addEventListener("pointermove", move, { passive: false });
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", onKey, true);
+    el.addEventListener("lostpointercapture", cancel);
     cancelActiveDrag = () => { cancelled = true; finish(false); };
   }
   /* ---------- 大纲（幕布式列表） ---------- */
