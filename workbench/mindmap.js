@@ -62,14 +62,46 @@ const MindmapCore = (() => {
      连线、边框、缩略图、大纲圆点共用同一套 */
   const BRANCH_COLORS = ["#2563eb", "#ea580c", "#16a34a", "#9333ea", "#dc2626", "#0891b2", "#db2777", "#65a30d"];
   const branchColor = (i) => BRANCH_COLORS[((i % BRANCH_COLORS.length) + BRANCH_COLORS.length) % BRANCH_COLORS.length];
+  /* 主题配色（模仿 XMind 的一键换主题）：每套 8 个分支色 + 中心色。
+     rainbow 中心色为 null，表示沿用全站主色（浅色黑/深色白）。 */
+  const THEMES = {
+    rainbow: { root: null, colors: BRANCH_COLORS },
+    business: { root: "#1d4ed8", colors: ["#2563eb", "#0284c7", "#1d4ed8", "#0891b2", "#3b82f6", "#0369a1", "#6366f1", "#0ea5e9"] },
+    forest: { root: "#166534", colors: ["#16a34a", "#65a30d", "#059669", "#4d7c0f", "#15803d", "#0d9488", "#3f6212", "#047857"] },
+    warm: { root: "#c2410c", colors: ["#ea580c", "#dc2626", "#d97706", "#db2777", "#b45309", "#c2410c", "#e11d48", "#a16207"] },
+  };
+  const themeOf = (id) => THEMES[id] || THEMES.rainbow;
+  const themeColor = (id, i) => { const c = themeOf(id).colors; return c[((i % c.length) + c.length) % c.length]; };
+  const themeRoot = (id) => themeOf(id).root;
+  /* 导图外观设置存导图记录（theme/structure/numbering 可选字段）；
+     旧数据没有这些字段时归一化为默认彩虹/向右/无编号，不丢数据。 */
+  function normalizeSettings(map) {
+    const m = map || {};
+    return {
+      theme: THEMES[m.theme] ? m.theme : "rainbow",
+      structure: m.structure === "both" ? "both" : "right",
+      numbering: m.numbering === true,
+    };
+  }
+  /* 节点编号：一级 1、2…，二级 1.1、1.2…，根节点无编号。折叠子树也编号。 */
+  function numberingMap(root) {
+    const out = new Map();
+    if (!root) return out;
+    const walk = (n, prefix) => {
+      if (prefix) out.set(n.id, prefix);
+      n.children.forEach((c, i) => walk(c, prefix ? prefix + "." + (i + 1) : String(i + 1)));
+    };
+    walk(root, "");
+    return out;
+  }
   const COL = 252, GAP_Y = 16;
   /* 节点尺寸：长文字换行增高不截断。按字宽估行数，宽度封顶后折行 */
-  function nodeSize(text, depth) {
+  function nodeSize(text, depth, number) {
     const root = depth === 0, stage = depth === 1;
-    const padX = root ? 44 : stage ? 34 : 30;
+    const padX = root ? 50 : stage ? 42 : 38; /* 含左右内边距与编号徽标余量，文字不被挤换行 */
     const maxW = root ? 300 : stage ? 248 : 228;
     const minW = root ? 132 : stage ? 108 : 92;
-    let tw = 0;
+    let tw = number ? String(number).length * 8.4 + 16 : 0; /* 编号徽标占宽 */
     for (const ch of String(text || "")) tw += ch.charCodeAt(0) > 255 ? (root ? 16.5 : 14.5) : (root ? 9.5 : 8.2);
     const w = Math.max(minW, Math.min(maxW, Math.ceil(tw + padX)));
     const lines = Math.max(1, Math.ceil(tw / Math.max(40, w - padX + 6)));
@@ -78,33 +110,69 @@ const MindmapCore = (() => {
     return { w, h, lines };
   }
   const nodeWidth = (text, isRoot) => nodeSize(text, isRoot ? 0 : 2).w;
-  /* 左到右树形布局：变量高度，折叠子树不占位；branch=所属一级分支序号 */
-  function layout(root) {
+  /* 树形布局：变量高度，折叠子树不占位；branch=所属一级分支序号。
+     structure=right 向右逻辑图（全部向右）；both 双向思维导图
+     （一级分支按子树高度均衡地分左右两侧，保持原顺序连续分段，
+     左侧节点 x 为负、side=-1）。numbering 时节点宽度含编号。 */
+  function layout(root, opts) {
+    const o = opts || {};
+    const nums = o.numbering ? numberingMap(root) : new Map();
     const pos = new Map();
     const visible = (n) => (n.collapsed ? [] : n.children);
     function height(n, depth) {
       const kids = visible(n);
-      const own = nodeSize(n.text, depth).h + GAP_Y;
-      return kids.length ? Math.max(own, kids.reduce((s, c) => s + height(c, depth + 1), 0)) : own;
+      const own = nodeSize(n.text, depth, nums.get(n.id)).h + GAP_Y;
+      return kids.length ? Math.max(own, kids.reduce((sum, c) => sum + height(c, depth + 1), 0)) : own;
     }
-    function place(n, depth, top, branch) {
+    function place(n, depth, top, branch, side) {
       const h = height(n, depth);
-      const size = nodeSize(n.text, depth);
-      pos.set(n.id, { x: depth * COL, y: top + h / 2 - size.h / 2, w: size.w, h: size.h, depth, branch });
+      const size = nodeSize(n.text, depth, nums.get(n.id));
+      const x = side < 0 ? -(depth * COL) : depth * COL;
+      pos.set(n.id, { x, y: top + h / 2 - size.h / 2, w: size.w, h: size.h, depth, branch, side, number: nums.get(n.id) || "" });
       let y = top;
       visible(n).forEach((c, i) => {
-        place(c, depth + 1, y, depth === 0 ? i : branch);
+        place(c, depth + 1, y, depth === 0 ? i : branch, side);
         y += height(c, depth + 1);
       });
     }
-    place(root, 0, 0, -1);
+    const kids = visible(root);
+    const kidH = kids.map((c) => height(c, 1));
+    let split = kids.length; /* 前 split 个分支在右侧，其余在左侧 */
+    if (o.structure === "both" && kids.length > 1) {
+      let best = Infinity;
+      for (let k = 1; k < kids.length; k++) {
+        const right = kidH.slice(0, k).reduce((a, b) => a + b, 0);
+        const left = kidH.slice(k).reduce((a, b) => a + b, 0);
+        if (Math.abs(right - left) < best) { best = Math.abs(right - left); split = k; }
+      }
+    }
+    const rightH = kidH.slice(0, split).reduce((a, b) => a + b, 0);
+    const leftH = kidH.slice(split).reduce((a, b) => a + b, 0);
+    const rootSize = nodeSize(root.text, 0);
+    const totalH = Math.max(rightH, leftH, rootSize.h + GAP_Y);
+    pos.set(root.id, { x: 0, y: totalH / 2 - rootSize.h / 2, w: rootSize.w, h: rootSize.h, depth: 0, branch: -1, side: 0, number: "" });
+    let y = (totalH - rightH) / 2;
+    kids.slice(0, split).forEach((c, i) => { place(c, 1, y, i, 1); y += kidH[i]; });
+    y = (totalH - leftH) / 2;
+    kids.slice(split).forEach((c, j) => { place(c, 1, y, split + j, -1); y += kidH[split + j]; });
     return pos;
+  }
+  /* 布局包围盒（双向布局 minX 为负，fit 与导出 PNG 都靠它定位） */
+  function layoutBounds(pos) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of pos.values()) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x + p.w); maxY = Math.max(maxY, p.y + p.h);
+    }
+    if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, h: 0 };
+    return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
   }
   /* 大纲行（幕布式）：可见节点按树序，带层级与折叠状态 */
   function outlineRows(root) {
     const rows = [];
+    const nums = numberingMap(root);
     const walk = (n, depth, branch) => {
-      rows.push({ id: n.id, text: n.text, depth, branch, collapsed: !!n.collapsed, hasChildren: n.children.length > 0, childCount: n.children.length });
+      rows.push({ id: n.id, text: n.text, depth, branch, number: nums.get(n.id) || "", collapsed: !!n.collapsed, hasChildren: n.children.length > 0, childCount: n.children.length });
       if (!n.collapsed) n.children.forEach((c, i) => walk(c, depth + 1, depth === 0 ? i : branch));
     };
     if (root) walk(root, 0, -1);
@@ -246,6 +314,86 @@ const MindmapCore = (() => {
     return { nodes, edges, w: boxW, h: boxH, k };
   }
 
+  /* ---------- 导出 PNG：先生成整图 SVG（纯逻辑可测），浏览器端再栅格化 ---------- */
+  const escXml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c]));
+  function mixHex(hex, other, ratio) {
+    const a = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const b = [1, 3, 5].map((i) => parseInt(other.slice(i, i + 2), 16));
+    return "#" + a.map((v, i) => Math.round(v * ratio + b[i] * (1 - ratio)).toString(16).padStart(2, "0")).join("");
+  }
+  /* 按节点内宽折行（与 nodeSize 同一套字宽估算，导出文字不溢出节点） */
+  function wrapExportText(text, maxW, fontSize) {
+    const unit = (ch) => ch.charCodeAt(0) > 255 ? fontSize : ch === " " ? fontSize * 0.32 : fontSize * 0.56;
+    const lines = [];
+    let line = "", used = 0;
+    for (const ch of String(text || "").replace(/\s+/g, " ")) {
+      const u = unit(ch);
+      if (used + u > maxW && line.trim()) { lines.push(line.trimEnd()); line = ch === " " ? "" : ch; used = ch === " " ? 0 : u; }
+      else { line += ch; used += u; }
+    }
+    if (line || !lines.length) lines.push(line);
+    return lines;
+  }
+  /* 整图 SVG：含主题配色、分支连线、编号、折叠标记；dark 跟随当前深浅主题 */
+  function buildExportSvg(root, opts) {
+    const o = opts || {};
+    const settings = normalizeSettings(o);
+    const dark = !!o.dark;
+    const pos = layout(root, settings);
+    const b = layoutBounds(pos);
+    const pad = 44;
+    const width = Math.ceil(b.w + pad * 2), height = Math.ceil(b.h + pad * 2);
+    const ox = pad - b.minX, oy = pad - b.minY;
+    const bg = dark ? "#111114" : "#faf9f6";
+    const ink = dark ? "#f4f4f5" : "#1c1c1f";
+    const rootFill = themeRoot(settings.theme) || (dark ? "#fafafa" : "#27272a");
+    const rootInk = themeRoot(settings.theme) ? "#ffffff" : (dark ? "#18181b" : "#ffffff");
+    const font = "-apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif";
+    let edges = "", nodes = "";
+    const walk = (n) => {
+      const p = pos.get(n.id);
+      const kids = n.collapsed ? [] : n.children;
+      kids.forEach((c) => {
+        const q = pos.get(c.id);
+        const left = q.side < 0;
+        const x1 = (left ? p.x : p.x + p.w) + ox, y1 = p.y + p.h / 2 + oy;
+        const x2 = (left ? q.x + q.w : q.x) + ox, y2 = q.y + q.h / 2 + oy;
+        const bend = Math.max(30, Math.abs(x2 - x1) * 0.52) * (left ? -1 : 1);
+        edges += `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} C${(x1 + bend).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - bend).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${themeColor(settings.theme, q.branch)}" stroke-width="${p.depth === 0 ? 3 : p.depth === 1 ? 2.4 : 2}" stroke-linecap="round" opacity="0.9"/>`;
+        walk(c);
+      });
+      const isRoot = p.depth === 0, stage = p.depth === 1;
+      const color = isRoot ? rootFill : themeColor(settings.theme, p.branch);
+      const fill = isRoot ? rootFill
+        : stage ? mixHex(color, bg, dark ? 0.24 : 0.1)
+        : (dark ? "#1b1b1f" : "#ffffff");
+      const fs = isRoot ? 16.5 : stage ? 14.5 : 13.5;
+      const label = (p.number ? p.number + "  " : "") + String(n.text || "");
+      const lines = wrapExportText(label, p.w - (isRoot ? 40 : 28), fs);
+      const lineH = fs * 1.45;
+      const cx = p.x + p.w / 2 + ox, cy = p.y + p.h / 2 + oy;
+      const tspans = lines.map((ln, i) => {
+        const dy = (i === 0 ? -(lines.length - 1) * lineH / 2 : lineH).toFixed(1);
+        if (i === 0 && p.number && ln.startsWith(p.number)) {
+          return `<tspan x="${cx.toFixed(1)}" dy="${dy}"><tspan fill="${isRoot ? rootInk : color}" font-weight="700">${escXml(p.number)}</tspan>${escXml(ln.slice(p.number.length))}</tspan>`;
+        }
+        return `<tspan x="${cx.toFixed(1)}" dy="${dy}">${escXml(ln)}</tspan>`;
+      }).join("");
+      const toggle = n.children.length && n.collapsed
+        ? (() => { const tx = (p.side < 0 ? p.x : p.x + p.w) + ox; return `<g><circle cx="${tx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" fill="${bg}" stroke="${color}" stroke-width="2"/><text x="${tx.toFixed(1)}" y="${cy.toFixed(1)}" font-size="10" font-weight="700" fill="${color}" text-anchor="middle" dominant-baseline="central">+${count(n) - 1}</text></g>`; })()
+        : "";
+      nodes += `<g><rect x="${(p.x + ox).toFixed(1)}" y="${(p.y + oy).toFixed(1)}" width="${p.w}" height="${p.h}" rx="${isRoot ? 18 : stage ? 14 : 11}" fill="${fill}" stroke="${color}" stroke-width="${isRoot || stage ? 2 : 1.6}"/><text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" font-size="${fs}" font-weight="${isRoot ? 750 : stage ? 700 : 550}" fill="${isRoot ? rootInk : ink}" text-anchor="middle" dominant-baseline="central">${tspans}</text>${toggle}</g>`;
+    };
+    walk(root);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="${font}"><rect width="${width}" height="${height}" fill="${bg}"/>${edges}${nodes}</svg>`;
+    return { svg, width, height };
+  }
+  /* PNG 倍率：默认 2 倍保清晰，超大图封顶最长边 6144px 防画布爆内存 */
+  function pngScale(width, height) {
+    const scale = Math.min(2, 6144 / Math.max(1, width, height));
+    return { scale, pixelW: Math.max(1, Math.round(width * scale)), pixelH: Math.max(1, Math.round(height * scale)) };
+  }
+
   /* 导入校验：结构合法才接受，缺 id / 重复 id 重新生成 */
   function validateTree(raw) {
     if (!raw || typeof raw !== "object" || typeof raw.text !== "string") return null;
@@ -347,7 +495,7 @@ const MindmapCore = (() => {
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit, THEMES, themeColor, themeRoot, normalizeSettings, numberingMap, layoutBounds, buildExportSvg, pngScale, wrapExportText };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -430,14 +578,16 @@ if (typeof document !== "undefined") (() => {
     $("#map-empty").textContent = t("mapEmpty"); /* 加载失败文案不污染空状态 */
     $("#map-grid").innerHTML = maps.map((m) => {
       const pv = C.thumbPreview(m.root);
+      const mTheme = C.normalizeSettings(m).theme;
+      const mRoot = C.themeRoot(mTheme);
       const thumb = `<span class="map-thumb" aria-hidden="true"><svg viewBox="0 0 ${pv.w} ${pv.h}" preserveAspectRatio="xMidYMid meet">${
-        pv.edges.map((e) => `<path d="M${e.x1.toFixed(1)} ${e.y1.toFixed(1)} C${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y1.toFixed(1)}, ${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y2.toFixed(1)}, ${e.x2.toFixed(1)} ${e.y2.toFixed(1)}" fill="none" stroke="${C.branchColor(e.branch)}" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>`).join("")}${
+        pv.edges.map((e) => `<path d="M${e.x1.toFixed(1)} ${e.y1.toFixed(1)} C${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y1.toFixed(1)}, ${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y2.toFixed(1)}, ${e.x2.toFixed(1)} ${e.y2.toFixed(1)}" fill="none" stroke="${C.themeColor(mTheme, e.branch)}" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>`).join("")}${
         pv.nodes.map((n) => { const root = n.depth === 0;
           const lines = n.lines && n.lines.length ? n.lines : [n.text];
           const cx = (n.x + n.w / 2).toFixed(1);
           const tspans = lines.map((ln, i) =>
             `<tspan x="${cx}" dy="${(i === 0 ? -(lines.length - 1) * n.lineH / 2 : n.lineH).toFixed(1)}">${esc(ln)}</tspan>`).join("");
-          return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? "var(--primary)" : C.branchColor(n.branch)}${root ? ";fill:var(--primary);stroke:var(--primary)" : ""}"/><text x="${cx}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${n.fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${tspans}</text></g>`; }).join("")
+          return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? (mRoot || "var(--primary)") : C.themeColor(mTheme, n.branch)}${root ? `;fill:${mRoot || "var(--primary)"};stroke:${mRoot || "var(--primary)"}` : ""}"/><text x="${cx}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${n.fs.toFixed(1)}px${root ? `;fill:${mRoot ? "#ffffff" : "var(--primary-ink)"}` : ""}">${tspans}</text></g>`; }).join("")
       }</svg></span>`;
       /* 分支名只在左侧预览里出现一次，右侧不再用标签重复一遍 */
       return `
@@ -471,7 +621,9 @@ if (typeof document !== "undefined") (() => {
   }
   function exportMap(m) {
     if (!m) return;
-    const data = { app: "livebook-mindmap", version: 1, title: m.title, bookTitle: m.bookTitle || "", root: m.root, exportedAt: new Date().toISOString() };
+    const st = C.normalizeSettings(m);
+    const data = { app: "livebook-mindmap", version: 1, title: m.title, bookTitle: m.bookTitle || "", root: m.root,
+      theme: st.theme, structure: st.structure, numbering: st.numbering, exportedAt: new Date().toISOString() };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     a.download = `${m.title || t("mapFileFallback")}.json`;
@@ -484,8 +636,10 @@ if (typeof document !== "undefined") (() => {
       const root = C.validateTree(data.root || data);
       if (!root) throw new Error(t("noValidTree"));
       const now = Date.now();
+      const st = C.normalizeSettings(data);
       const m = { id: C.uid(), title: String(data.title || file.name.replace(/\.json$/i, "") || t("importedMap")),
-        bookId: "", bookTitle: String(data.bookTitle || ""), root, createdAt: now, updatedAt: now };
+        bookId: "", bookTitle: String(data.bookTitle || ""), root,
+        theme: st.theme, structure: st.structure, numbering: st.numbering, createdAt: now, updatedAt: now };
       await put("maps", m);
       location.hash = `#/mindmap/${m.id}`;
     } catch (e) { showAlert(t("importFailed", e.message)); }
@@ -498,6 +652,9 @@ if (typeof document !== "undefined") (() => {
   let viewTouched = false; /* 用户手动平移/缩放过后，resize 不再自动 fit 抢视图 */
   let saveTimer = null, lastSnapshot = 0;
   let hist = { past: [], future: [] };
+  const settings = () => C.normalizeSettings(cur);
+  const layoutOf = () => C.layout(cur.root, settings());
+  const colorOf = (branch) => C.themeColor(settings().theme, branch);
   const snapState = () => JSON.stringify({ root: cur.root, selected });
   function recordHistory() {
     if (!cur) return;
@@ -621,8 +778,11 @@ if (typeof document !== "undefined") (() => {
   }
   function render() {
     if (!cur) return;
-    const pos = C.layout(cur.root);
+    const pos = layoutOf();
     const world = $("#map-world");
+    const rootColor = C.themeRoot(settings().theme);
+    world.style.setProperty("--mm-root", rootColor || "var(--primary)");
+    world.style.setProperty("--mm-root-ink", rootColor ? "#ffffff" : "var(--primary-ink)");
     applyView();
     let edges = "", nodes = "";
     const walk = (n) => {
@@ -630,27 +790,30 @@ if (typeof document !== "undefined") (() => {
       const kids = n.collapsed ? [] : n.children;
       kids.forEach((c) => {
         const q = pos.get(c.id);
-        const color = C.branchColor(q.branch);
-        const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, mx = x1 + Math.max(28, (x2 - x1) * 0.52);
-        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${x2 - Math.max(28, (x2 - x1) * 0.52)} ${y2}, ${x2} ${y2}" style="stroke:${color};stroke-width:${p.depth === 0 ? 2.8 : p.depth === 1 ? 2.2 : 1.8}"/>`;
+        const color = colorOf(q.branch);
+        const left = q.side < 0;
+        const x1 = left ? p.x : p.x + p.w, y1 = p.y + p.h / 2;
+        const x2 = left ? q.x + q.w : q.x, y2 = q.y + q.h / 2;
+        const bend = Math.max(28, Math.abs(x2 - x1) * 0.52) * (left ? -1 : 1);
+        edges += `<path d="M${x1} ${y1} C${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}" style="stroke:${color};stroke-width:${p.depth === 0 ? 2.8 : p.depth === 1 ? 2.2 : 1.8}"/>`;
         walk(c);
       });
       const root = n === cur.root;
       const tier = root ? " root" : p.depth === 1 ? " stage" : " sub";
       const nodeStyle = root
         ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;min-height:${p.h}px`
-        : `left:${p.x}px;top:${p.y}px;width:${p.w}px;min-height:${p.h}px;--branch:${C.branchColor(p.branch)}`;
-      nodes += `<div class="mm-node${tier}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
-        tabindex="0" role="treeitem" aria-selected="${n.id === selected}" aria-label="${esc(n.text)}"
+        : `left:${p.x}px;top:${p.y}px;width:${p.w}px;min-height:${p.h}px;--branch:${colorOf(p.branch)}`;
+      nodes += `<div class="mm-node${tier}${p.side < 0 ? " side-left" : ""}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
+        tabindex="0" role="treeitem" aria-selected="${n.id === selected}" aria-label="${esc((p.number ? p.number + " " : "") + n.text)}"
         style="${nodeStyle}" title="${esc(n.text)}">
-        <span class="mm-text">${esc(n.text)}</span>
+        ${p.number ? `<span class="mm-number" aria-hidden="true">${esc(p.number)}</span>` : ""}<span class="mm-text">${esc(n.text)}</span>
         ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!n.collapsed}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
       </div>`;
     };
     walk(cur.root);
-    const maxX = Math.max(...[...pos.values()].map((p) => p.x + p.w)) + 80;
-    const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h)) + 80;
-    world.innerHTML = `<svg class="mm-edges" width="${maxX}" height="${maxY}">${edges}</svg>${nodes}`;
+    const b = C.layoutBounds(pos);
+    /* SVG 覆盖负坐标区（双向布局左侧），viewBox 平移到包围盒 */
+    world.innerHTML = `<svg class="mm-edges" width="${b.w + 160}" height="${b.h + 160}" viewBox="${b.minX - 80} ${b.minY - 80} ${b.w + 160} ${b.h + 160}" style="left:${b.minX - 80}px;top:${b.minY - 80}px">${edges}</svg>${nodes}`;
     world.querySelectorAll(".mm-node").forEach((el) => {
       el.addEventListener("pointerdown", (e) => startDrag(e, el));
       el.addEventListener("dblclick", () => startEdit(el.dataset.id));
@@ -668,17 +831,16 @@ if (typeof document !== "undefined") (() => {
   function fit() {
     if (!cur) return;
     const stage = $("#map-stage").getBoundingClientRect();
-    const pos = C.layout(cur.root);
-    const w = Math.max(...[...pos.values()].map((p) => p.x + p.w));
-    const h = Math.max(...[...pos.values()].map((p) => p.y + p.h));
-    const next = C.fitView(stage.width, stage.height, w, h);
+    const b = C.layoutBounds(layoutOf());
+    const next = C.fitView(stage.width, stage.height, b.w, b.h);
     if (!next) {
       /* 画布尺寸还没出来（移动端首帧/高度塌陷）：下一帧重试，不把视图算到视口外 */
       if (fitRetries++ < 20) requestAnimationFrame(fit);
       return;
     }
     fitRetries = 0;
-    view = next;
+    /* fitView 按内容从 (0,0) 起算，双向布局要扣掉包围盒左上角 */
+    view = { k: next.k, x: next.x - b.minX * next.k, y: next.y - b.minY * next.k };
     if ($("#map-world").children.length) applyView(); else render();
   }
   /* 选中只切换已有节点的 class，不全量 render：拖拽开始时 render 会销毁
@@ -694,7 +856,7 @@ if (typeof document !== "undefined") (() => {
     updateUndoButtons();
     if (!focus || !cur) return;
     /* 焦点跟随：键盘选中后把焦点给节点元素并确保在视口内 */
-    const pos = C.layout(cur.root).get(id);
+    const pos = layoutOf().get(id);
     const stage = $("#map-stage").getBoundingClientRect();
     if (pos) {
       const margin = 28;
@@ -927,12 +1089,13 @@ if (typeof document !== "undefined") (() => {
   function renderOutline() {
     const list = $("#map-outline-list");
     if (!list || !cur || $("#map-outline-panel").hidden) return;
+    const showNum = settings().numbering;
     list.innerHTML = C.outlineRows(cur.root).map((r) => `
-      <div class="mm-outline-row${r.id === selected ? " selected" : ""}" data-id="${r.id}" style="--depth:${r.depth};--branch:${r.depth === 0 ? "var(--primary)" : C.branchColor(r.branch)}">
+      <div class="mm-outline-row${r.id === selected ? " selected" : ""}" data-id="${r.id}" style="--depth:${r.depth};--branch:${r.depth === 0 ? (C.themeRoot(settings().theme) || "var(--primary)") : colorOf(r.branch)}">
         ${r.hasChildren
           ? `<button type="button" class="mm-outline-toggle" data-outline-toggle="${r.id}" aria-label="${r.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!r.collapsed}">${ic(r.collapsed ? "chevronRight" : "chevronDown")}</button>`
           : `<span class="mm-outline-dot" aria-hidden="true"></span>`}
-        <button type="button" class="mm-outline-text" data-outline-pick="${r.id}">${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="mm-outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
+        <button type="button" class="mm-outline-text" data-outline-pick="${r.id}">${showNum && r.number ? `<span class="mm-outline-number">${esc(r.number)}</span>` : ""}${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="mm-outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
         <button type="button" class="mm-outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}">${ic("plus")}</button>
       </div>`).join("");
     list.querySelectorAll("[data-outline-pick]").forEach((b) => b.addEventListener("click", () => {
@@ -984,9 +1147,80 @@ if (typeof document !== "undefined") (() => {
       $("#map-book").hidden = false;
     }
   }
+  /* 导出 PNG：整图 SVG 栅格化为 2 倍图下载，主题/结构/编号/折叠与当前一致 */
+  async function exportPng() {
+    if (!cur) return;
+    try {
+      const dark = document.documentElement.dataset.theme === "dark";
+      const { svg, width, height } = C.buildExportSvg(cur.root, { ...settings(), dark });
+      const { pixelW, pixelH } = C.pngScale(width, height);
+      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+      try {
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+        const canvas = document.createElement("canvas");
+        canvas.width = pixelW; canvas.height = pixelH;
+        canvas.getContext("2d").drawImage(img, 0, 0, pixelW, pixelH);
+        const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+        if (!blob) throw new Error("png");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${cur.title || t("mapFileFallback")}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        showToastMsg(t("pngExported"));
+      } finally { URL.revokeObjectURL(url); }
+    } catch (_) { showToastMsg(t("pngExportFailed")); }
+  }
+  /* 外观面板（模仿 XMind 格式面板）：主题配色 / 结构 / 编号，点选即时生效并存导图 */
+  function openStyleSheet() {
+    if (!cur) return;
+    rescueBookSelect();
+    const sheet = $("#map-sheet");
+    const themeIds = ["rainbow", "business", "forest", "warm"];
+    const themeLabel = { rainbow: "themeRainbow", business: "themeBusiness", forest: "themeForest", warm: "themeWarm" };
+    const renderSheet = () => {
+      const st = settings();
+      sheet.innerHTML = `
+        <div class="map-style-head"><span>${esc(t("mapStyle"))}</span>
+          <button type="button" class="map-style-close" data-style-close aria-label="${esc(t("close"))}">${ic("x")}</button></div>
+        <p class="map-style-label">${esc(t("mapTheme"))}</p>
+        <div class="map-theme-grid">${themeIds.map((id) => `
+          <button type="button" class="map-theme-btn${st.theme === id ? " is-on" : ""}" data-theme-pick="${id}" aria-pressed="${st.theme === id}">
+            <span class="map-theme-dots" aria-hidden="true">${C.THEMES[id].colors.slice(0, 4).map((c) => `<i style="background:${c}"></i>`).join("")}</span>
+            <span>${esc(t(themeLabel[id]))}</span>
+          </button>`).join("")}</div>
+        <p class="map-style-label">${esc(t("mapStructure"))}</p>
+        <div class="map-seg" role="group" aria-label="${esc(t("mapStructure"))}">
+          <button type="button" data-structure-pick="both" aria-pressed="${st.structure === "both"}" class="${st.structure === "both" ? "is-on" : ""}">${ic("mindmap")}<span>${esc(t("structureBoth"))}</span></button>
+          <button type="button" data-structure-pick="right" aria-pressed="${st.structure === "right"}" class="${st.structure === "right" ? "is-on" : ""}">${ic("branch")}<span>${esc(t("structureRight"))}</span></button>
+        </div>
+        <button type="button" class="map-switch-row" data-numbering-toggle role="switch" aria-checked="${st.numbering}">
+          <span class="map-switch-text">${ic("hash")}<span>${esc(t("nodeNumbering"))}</span></span>
+          <span class="map-switch${st.numbering ? " is-on" : ""}" aria-hidden="true"><i></i></span>
+        </button>`;
+      sheet.querySelector("[data-style-close]").addEventListener("click", closeSheets);
+      sheet.querySelectorAll("[data-theme-pick]").forEach((b) => b.addEventListener("click", () => {
+        cur.theme = b.dataset.themePick;
+        scheduleSave(false); render(); renderSheet();
+      }));
+      sheet.querySelectorAll("[data-structure-pick]").forEach((b) => b.addEventListener("click", () => {
+        if (settings().structure === b.dataset.structurePick) return;
+        cur.structure = b.dataset.structurePick;
+        scheduleSave(false); render(); viewTouched = false; fit(); renderSheet();
+      }));
+      sheet.querySelector("[data-numbering-toggle]").addEventListener("click", () => {
+        cur.numbering = !settings().numbering;
+        scheduleSave(false); render(); viewTouched = false; fit(); renderSheet();
+      });
+    };
+    renderSheet();
+    sheet.hidden = false;
+  }
   function openExportSheet() {
     if (!cur) return;
     openSheet([
+      { icon: "image", label: t("exportPng"), run: () => exportPng() },
       { icon: "file", label: t("exportJson"), run: () => exportMap(cur) },
       { icon: "note", label: t("exportMarkdown"), run: () => {
           const a = document.createElement("a");
@@ -1004,6 +1238,7 @@ if (typeof document !== "undefined") (() => {
   function openMoreSheet() {
     if (!cur) return;
     openSheet([
+      { icon: "palette", label: t("mapStyle"), run: () => openStyleSheet() },
       { icon: "pencil", label: t("rename"), run: () => $("#map-rename").click() },
       { html: `<span class="map-sheet-label">${ic("link")}<span>${esc(t("linkedBook"))}</span></span><span id="map-book-slot"></span>` },
       { icon: "save", label: t("saveVersion"), run: () => $("#map-snapshot").click() },
@@ -1133,8 +1368,11 @@ if (typeof document !== "undefined") (() => {
         e.preventDefault();
         const hit = C.find(cur.root, selected);
         if (!hit) return;
-        if (e.key === "ArrowLeft" && hit.parent) select(hit.parent.id, true);
-        if (e.key === "ArrowRight" && hit.node.children.length) {
+        const side = layoutOf().get(selected)?.side || 1;
+        const toParent = side < 0 ? "ArrowRight" : "ArrowLeft";
+        const toChild = side < 0 ? "ArrowLeft" : "ArrowRight";
+        if (e.key === toParent && hit.parent) select(hit.parent.id, true);
+        if (e.key === toChild && hit.node.children.length) {
           if (hit.node.collapsed) { hit.node.collapsed = false; scheduleSave(false); }
           select(hit.node.children[0].id, true);
         }
@@ -1151,6 +1389,7 @@ if (typeof document !== "undefined") (() => {
     $("#map-new").addEventListener("click", async () => {
       const now = Date.now();
       const m = { id: C.uid(), title: t("untitledMap"), bookId: "", bookTitle: "",
+        theme: "rainbow", structure: "right", numbering: false,
         root: { id: C.uid(), text: t("centerTopic"), collapsed: false, children: [C.createNode(t("branchOne")), C.createNode(t("branchTwo"))] },
         createdAt: now, updatedAt: now };
       await put("maps", m);

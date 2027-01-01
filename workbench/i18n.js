@@ -260,6 +260,11 @@ const I18N = (() => {
       bookmarkAdded: "已添加书签 · 第 {a} 页", bookmarkRemoved: "已移除书签 · 第 {a} 页",
       bookmarkDeletePage: "删除第 {a} 页书签",
       noBookmarks: "还没有书签。点控制条上的书签按钮标记当前页。",
+      exportPng: "导出 PNG 图片", pngExported: "PNG 图片已导出", pngExportFailed: "PNG 导出失败，请重试",
+      mapStyle: "外观与结构", mapTheme: "主题配色",
+      themeRainbow: "彩虹", themeBusiness: "商务蓝", themeForest: "森系", themeWarm: "暖阳",
+      mapStructure: "结构", structureBoth: "双向思维导图", structureRight: "向右逻辑图",
+      nodeNumbering: "显示节点编号",
     },
     en: {
       brandSub: "Workbench", navDocs: "Docs", navLibrary: "Library", navMindmap: "Mindmaps",
@@ -514,6 +519,11 @@ const I18N = (() => {
       bookmarkAdded: "Bookmarked page {a}", bookmarkRemoved: "Bookmark removed · page {a}",
       bookmarkDeletePage: "Delete bookmark on page {a}",
       noBookmarks: "No bookmarks yet. Tap the bookmark button in the controls to mark this page.",
+      exportPng: "Export PNG image", pngExported: "PNG image exported", pngExportFailed: "PNG export failed. Please retry.",
+      mapStyle: "Style & structure", mapTheme: "Theme colors",
+      themeRainbow: "Rainbow", themeBusiness: "Business blue", themeForest: "Forest", themeWarm: "Warm sun",
+      mapStructure: "Structure", structureBoth: "Two-sided mindmap", structureRight: "Rightward logic chart",
+      nodeNumbering: "Show node numbering",
     },
   };
   let lang = "zh";
