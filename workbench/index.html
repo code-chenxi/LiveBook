@@ -487,6 +487,7 @@
   <section class="library-head"><h1><span class="page-ic" data-icon="database" aria-hidden="true"></span> <span data-i18n="dataTitle">数据</span></h1></section>
   <p class="stats" data-i18n="dataHint">全部数据只在这台设备的这个浏览器里。换电脑或清浏览器前，先导出备份。</p>
   <section id="data-overview" class="data-overview"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></section>
+  <section id="data-storage-detail" class="data-detail" hidden></section>
   <section class="data-actions">
     <h2 data-i18n="backupTitle">全量备份（换电脑恢复用）</h2>
     <p class="muted" data-i18n="backupHint">书籍 PDF、笔记、批注、导图（含历史版本）、实验（含 SQL 库）打包成一个 zip。想把带批注的 PDF 发给别人看，去书架或阅读页用「导出批注版」，那是另一个文件。</p>
@@ -508,6 +509,7 @@
         <button id="data-import-cancel" type="button" class="ghost-btn" data-i18n="cancel">取消</button>
       </div>
     </div>
+    <p id="data-backup-status" class="backup-status" aria-live="polite"></p>
     <p id="data-status" class="muted" aria-live="polite"></p>
   </section>
   <section class="data-actions">

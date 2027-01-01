@@ -58,6 +58,56 @@ const MindmapCore = (() => {
     return true;
   }
 
+  /* 升层级：成为父级的同级、排在父级之后（一级分支已在顶层，升不动） */
+  function promote(root, id) {
+    const hit = find(root, id);
+    if (!hit || !hit.parent || hit.parent === root) return false;
+    const parentHit = find(root, hit.parent.id);
+    hit.parent.children.splice(hit.index, 1);
+    parentHit.parent.children.splice(parentHit.index + 1, 0, hit.node);
+    return true;
+  }
+  /* 降层级：成为上一个同级的子节点（没有上一个同级降不动） */
+  function demote(root, id) {
+    const hit = find(root, id);
+    if (!hit || !hit.parent || hit.index === 0) return false;
+    const prev = hit.parent.children[hit.index - 1];
+    hit.parent.children.splice(hit.index, 1);
+    prev.children.push(hit.node);
+    prev.collapsed = false;
+    return true;
+  }
+  /* 同级排序：与上/下一个同级交换，dir=-1 上移、1 下移 */
+  function reorder(root, id, dir) {
+    const hit = find(root, id);
+    if (!hit || !hit.parent) return false;
+    const j = hit.index + (dir < 0 ? -1 : 1);
+    if (j < 0 || j >= hit.parent.children.length) return false;
+    const sibs = hit.parent.children;
+    [sibs[hit.index], sibs[j]] = [sibs[j], sibs[hit.index]];
+    return true;
+  }
+  /* 复制整棵子树：新 id、保留文字/折叠/原文来源，插在原节点之后 */
+  function cloneSubtree(node) {
+    const copy = { id: uid(), text: node.text, collapsed: !!node.collapsed,
+      children: (node.children || []).map(cloneSubtree) };
+    if (node.src) copy.src = { ...node.src };
+    return copy;
+  }
+  function duplicate(root, id) {
+    const hit = find(root, id);
+    if (!hit || !hit.parent) return null; // 中心主题不复制
+    const copy = cloneSubtree(hit.node);
+    hit.parent.children.splice(hit.index + 1, 0, copy);
+    return copy;
+  }
+  function toggleCollapse(root, id) {
+    const hit = find(root, id);
+    if (!hit || !hit.node.children.length) return false;
+    hit.node.collapsed = !hit.node.collapsed;
+    return true;
+  }
+
   /* 一级分支配色体系：每个一级分支一色，其下子节点同色系，
      连线、边框、缩略图、大纲圆点共用同一套 */
   const BRANCH_COLORS = ["#2563eb", "#ea580c", "#16a34a", "#9333ea", "#dc2626", "#0891b2", "#db2777", "#65a30d"];
@@ -525,7 +575,7 @@ const MindmapCore = (() => {
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, normalizeSrc, srcHref, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit, THEMES, themeColor, themeRoot, normalizeSettings, numberingMap, layoutBounds, buildExportSvg, pngScale, wrapExportText };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, promote, demote, reorder, duplicate, cloneSubtree, toggleCollapse, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, normalizeSrc, srcHref, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit, THEMES, themeColor, themeRoot, normalizeSettings, numberingMap, layoutBounds, buildExportSvg, pngScale, wrapExportText };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -733,6 +783,7 @@ if (typeof document !== "undefined") (() => {
     cur = map;
     if (!cur) { $("#map-title").textContent = t("mapNotFound"); $("#map-world").innerHTML = ""; return; }
     selected = cur.root.id;
+    editingOutlineId = null;
     hist = { past: [], future: [] };
     $("#map-title").textContent = cur.title;
     document.title = cur.title + " · LiveBook";
@@ -947,6 +998,26 @@ if (typeof document !== "undefined") (() => {
     if (C.remove(cur.root, selected)) { selected = parentId; render(); scheduleSave(true); }
   }
 
+  /* 快捷键/大纲共用的结构操作：成功才入撤销栈，失败不留空步 */
+  function tryMutate(fn) {
+    if (!cur) return false;
+    const before = snapState();
+    if (!fn()) return false;
+    hist = C.pushHistory(hist, before);
+    render(); scheduleSave(true); updateUndoButtons();
+    return true;
+  }
+  const promoteSelected = () => tryMutate(() => C.promote(cur.root, selected));
+  const demoteSelected = () => tryMutate(() => C.demote(cur.root, selected));
+  const reorderSelected = (dir) => tryMutate(() => C.reorder(cur.root, selected, dir));
+  function duplicateSelected() {
+    let copy = null;
+    if (tryMutate(() => { copy = C.duplicate(cur.root, selected); return !!copy; }) && copy) {
+      selected = copy.id; render(); select(copy.id, true);
+    }
+  }
+  const toggleCollapseSelected = () => tryMutate(() => C.toggleCollapse(cur.root, selected));
+
   /* 拖拽节点换父/排序；拖空白处平移；滚轮缩放。
      同一时刻只认一根指针（多指冲突防护），pointercancel / Esc 取消拖拽。 */
   let activePointer = null;
@@ -1115,32 +1186,139 @@ if (typeof document !== "undefined") (() => {
     el.addEventListener("lostpointercapture", cancel);
     cancelActiveDrag = () => { cancelled = true; finish(false); };
   }
-  /* ---------- 大纲（幕布式列表） ---------- */
+  /* ---------- 大纲（幕布式列表，可直接编辑） ---------- */
+  let editingOutlineId = null;
+  function startOutlineEdit(id) {
+    if (!C.find(cur.root, id)) return;
+    selected = id;
+    editingOutlineId = id;
+    renderOutline();
+  }
+  /* 行内编辑提交：改文字与后续动作（加同级/子节点/升降层级/排序）算一步撤销 */
+  function commitOutline(next) {
+    const input = document.querySelector(".mm-outline-input");
+    const id = editingOutlineId;
+    if (!input || !id) { editingOutlineId = null; return; }
+    const hit = C.find(cur.root, id);
+    editingOutlineId = null;
+    if (!hit) { render(); return; }
+    const before = snapState();
+    let changed = false, focusId = id, keepEditing = false;
+    const text = input.value.trim();
+    if (text && text !== hit.node.text) { hit.node.text = text; changed = true; }
+    if (next === "sibling" || next === "child") {
+      const node = next === "child" ? C.addChild(cur.root, id, t("newNode"))
+        : (hit.parent ? C.addSibling(cur.root, id, t("newNode")) : C.addChild(cur.root, id, t("newNode")));
+      if (node) { changed = true; focusId = node.id; keepEditing = true; }
+    } else if (next === "promote") { changed = C.promote(cur.root, id) || changed; keepEditing = true; }
+    else if (next === "demote") { changed = C.demote(cur.root, id) || changed; keepEditing = true; }
+    else if (next === "up" || next === "down") { changed = C.reorder(cur.root, id, next === "up" ? -1 : 1) || changed; keepEditing = true; }
+    selected = focusId;
+    if (changed) { hist = C.pushHistory(hist, before); scheduleSave(true); }
+    if (keepEditing) editingOutlineId = focusId;
+    render();
+  }
   function renderOutline() {
     const list = $("#map-outline-list");
     if (!list || !cur || $("#map-outline-panel").hidden) return;
     const showNum = settings().numbering;
+    const rootId = cur.root.id;
     list.innerHTML = C.outlineRows(cur.root).map((r) => `
       <div class="mm-outline-row${r.id === selected ? " selected" : ""}" data-id="${r.id}" style="--depth:${r.depth};--branch:${r.depth === 0 ? (C.themeRoot(settings().theme) || "var(--primary)") : colorOf(r.branch)}">
+        ${r.id !== rootId ? `<button type="button" class="mm-outline-grip" data-outline-grip="${r.id}" aria-label="${t("outlineDrag")}" title="${t("outlineDrag")}">${ic("grip")}</button>` : `<span class="mm-outline-grip is-root" aria-hidden="true"></span>`}
         ${r.hasChildren
           ? `<button type="button" class="mm-outline-toggle" data-outline-toggle="${r.id}" aria-label="${r.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!r.collapsed}">${ic(r.collapsed ? "chevronRight" : "chevronDown")}</button>`
           : `<span class="mm-outline-dot" aria-hidden="true"></span>`}
-        <button type="button" class="mm-outline-text" data-outline-pick="${r.id}">${showNum && r.number ? `<span class="mm-outline-number">${esc(r.number)}</span>` : ""}${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="mm-outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
+        ${r.id === editingOutlineId
+          ? `<input class="mm-outline-input" value="${esc(r.text)}" aria-label="${t("outlineEdit")}" autocomplete="off">`
+          : `<button type="button" class="mm-outline-text" data-outline-pick="${r.id}">${showNum && r.number ? `<span class="mm-outline-number">${esc(r.number)}</span>` : ""}${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="mm-outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>`}
         ${r.src && r.src.page ? `<a class="mm-outline-src" href="${esc(C.srcHref(r.src))}" aria-label="${esc(t("nodeSrcJump", r.src.page))}">${ic("bookOpen")}<span>${esc(t("annoPageShort", r.src.page))}</span></a>` : ""}
-        <button type="button" class="mm-outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}">${ic("plus")}</button>
+        <span class="mm-outline-acts">
+          <button type="button" class="mm-outline-act" data-outline-edit="${r.id}" aria-label="${t("outlineEdit")}" title="${t("outlineEdit")}">${ic("pencil")}</button>
+          ${r.id !== rootId ? `<button type="button" class="mm-outline-act" data-outline-sibling="${r.id}" aria-label="${t("addSiblingHere")}" title="${t("addSiblingHere")}">${ic("sibling")}</button>` : ""}
+          <button type="button" class="mm-outline-act mm-outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}" title="${t("addChildHere")}">${ic("plus")}</button>
+          ${r.id !== rootId ? `<button type="button" class="mm-outline-act is-danger" data-outline-del="${r.id}" aria-label="${t("outlineDelete")}" title="${t("outlineDelete")}">${ic("trash")}</button>` : ""}
+        </span>
       </div>`).join("");
-    list.querySelectorAll("[data-outline-pick]").forEach((b) => b.addEventListener("click", () => {
-      select(b.dataset.outlinePick, true);
-      if (window.innerWidth <= 820) toggleOutline(false);
-    }));
+    list.querySelectorAll("[data-outline-pick]").forEach((b) => {
+      b.addEventListener("click", () => select(b.dataset.outlinePick, true));
+      b.addEventListener("dblclick", () => startOutlineEdit(b.dataset.outlinePick));
+    });
     list.querySelectorAll("[data-outline-toggle]").forEach((b) => b.addEventListener("click", () => {
       const hit = C.find(cur.root, b.dataset.outlineToggle);
       if (hit) { hit.node.collapsed = !hit.node.collapsed; render(); scheduleSave(false); }
     }));
     list.querySelectorAll("[data-outline-add]").forEach((b) => b.addEventListener("click", () => {
       selected = b.dataset.outlineAdd;
-      addChild();
+      let node = null;
+      if (tryMutate(() => { node = C.addChild(cur.root, selected, t("newNode")); return !!node; }) && node)
+        startOutlineEdit(node.id);
     }));
+    list.querySelectorAll("[data-outline-sibling]").forEach((b) => b.addEventListener("click", () => {
+      selected = b.dataset.outlineSibling;
+      let node = null;
+      if (tryMutate(() => { node = C.addSibling(cur.root, selected, t("newNode")); return !!node; }) && node)
+        startOutlineEdit(node.id);
+    }));
+    list.querySelectorAll("[data-outline-edit]").forEach((b) =>
+      b.addEventListener("click", () => startOutlineEdit(b.dataset.outlineEdit)));
+    list.querySelectorAll("[data-outline-del]").forEach((b) => b.addEventListener("click", () => {
+      selected = b.dataset.outlineDel;
+      removeSelected();
+    }));
+    list.querySelectorAll("[data-outline-grip]").forEach((b) =>
+      b.addEventListener("pointerdown", (e) => startOutlineDrag(e, b.dataset.outlineGrip)));
+    const input = list.querySelector(".mm-outline-input");
+    if (input) {
+      input.focus(); input.select();
+      let done = false;
+      const finish = (next) => { if (!done) { done = true; commitOutline(next); } };
+      input.addEventListener("blur", () => finish(null));
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") { e.preventDefault(); finish("sibling"); }
+        else if (e.key === "Tab") { e.preventDefault(); finish(e.shiftKey ? "promote" : "child"); }
+        else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); finish("up"); }
+        else if (e.altKey && e.key === "ArrowDown") { e.preventDefault(); finish("down"); }
+        else if (e.key === "Escape") { done = true; editingOutlineId = null; render(); }
+      });
+    }
+  }
+  /* 大纲拖拽排序：拖手柄，落点按位置分移到上方/下方/成为子节点（横拖靠右） */
+  function startOutlineDrag(e, id) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const list = $("#map-outline-list");
+    const srcRow = list.querySelector(`.mm-outline-row[data-id="${id}"]`);
+    let target = null; // {id, mode}
+    const clearMarks = () => list.querySelectorAll(".drop-before,.drop-after,.drop-child")
+      .forEach((n) => n.classList.remove("drop-before", "drop-after", "drop-child"));
+    const move = (ev) => {
+      if (srcRow) srcRow.classList.add("is-dragging");
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const row = el && el.closest ? el.closest(".mm-outline-row") : null;
+      clearMarks(); target = null;
+      if (!row || row.dataset.id === id) return;
+      const src = C.find(cur.root, id);
+      if (!src || C.isDescendant(src.node, row.dataset.id)) return;
+      const rect = row.getBoundingClientRect();
+      const mode = ev.clientX - rect.left > 110 ? "child"
+        : (ev.clientY - rect.top < rect.height / 2 ? "before" : "after");
+      if (mode !== "child" && row.dataset.id === cur.root.id) return;
+      target = { id: row.dataset.id, mode };
+      row.classList.add("drop-" + mode);
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+      clearMarks();
+      if (srcRow) srcRow.classList.remove("is-dragging");
+      if (target) { selected = id; tryMutate(() => C.move(cur.root, id, target.id, target.mode)); }
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
   }
   function toggleOutline(force) {
     const panel = $("#map-outline-panel");
@@ -1248,6 +1426,27 @@ if (typeof document !== "undefined") (() => {
     renderSheet();
     sheet.hidden = false;
   }
+  /* 快捷键速查（模仿 XMind 帮助面板）：更多菜单或 ? 键打开 */
+  function openShortcutsSheet() {
+    rescueBookSelect();
+    const sheet = $("#map-sheet");
+    const rows = [
+      ["Tab", "scChild"], ["Enter", "scSibling"], ["Space / F2", "scEdit"],
+      ["Delete", "scDelete"], ["← ↑ ↓ →", "scNavigate"],
+      ["Shift + Tab", "scPromote"], ["Alt + ← / →", "scPromoteDemote"],
+      ["Alt + ↑ / Alt + ↓", "scReorder"], ["Ctrl/⌘ + D", "scDuplicate"],
+      ["Ctrl/⌘ + .", "scCollapse"], ["Ctrl/⌘ + Z / Y", "scUndoRedo"],
+      ["Home / End", "scHomeEnd"], ["?", "scHelp"],
+    ];
+    sheet.innerHTML = `
+      <div class="map-style-head"><span>${esc(t("shortcutsTitle"))}</span>
+        <button type="button" class="map-style-close" data-style-close aria-label="${esc(t("close"))}">${ic("x")}</button></div>
+      <div class="sc-list">${rows.map(([k, label]) =>
+        `<div class="sc-row"><kbd>${esc(k)}</kbd><span>${esc(t(label))}</span></div>`).join("")}</div>
+      <p class="sc-hint">${esc(t("scOutlineHint"))}</p>`;
+    sheet.querySelector("[data-style-close]").addEventListener("click", closeSheets);
+    sheet.hidden = false;
+  }
   function openExportSheet() {
     if (!cur) return;
     openSheet([
@@ -1275,6 +1474,7 @@ if (typeof document !== "undefined") (() => {
       { icon: "save", label: t("saveVersion"), run: () => $("#map-snapshot").click() },
       { icon: "history", label: t("history"), run: () => $("#map-history").click() },
       { icon: "fit", label: t("fitView"), run: () => fit() },
+      { icon: "keyboard", label: t("shortcutsTitle"), run: () => openShortcutsSheet() },
     ]);
   }
   function openContextMenu(id, clientX, clientY) {
@@ -1291,6 +1491,7 @@ if (typeof document !== "undefined") (() => {
       { icon: "child", label: t("addChildHere"), run: () => addChild() },
       ...(hit.parent ? [{ icon: "sibling", label: t("addSiblingHere"), run: () => addSibling() }] : []),
       { icon: "pencil", label: t("editNode"), run: () => startEdit(id) },
+      ...(hit.parent ? [{ icon: "copy", label: t("scDuplicate"), run: () => duplicateSelected() }] : []),
       ...(hit.node.children.length
         ? [{ icon: hit.node.collapsed ? "chevronRight" : "chevronDown",
              label: hit.node.collapsed ? t("expandNode") : t("collapseNode"),
@@ -1388,10 +1589,20 @@ if (typeof document !== "undefined") (() => {
       /* Tab/Enter/Delete 只在节点/画布聚焦时是导图快捷键，工具栏按钮上保留原生焦点导航 */
       const ae = document.activeElement;
       const inStage = ae === document.body || ae.closest("#map-stage");
-      if (!inStage && ["Tab", "Enter", "Delete", "Backspace", "F2", "Home", "End"].includes(e.key)) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+      if (!inStage && ["Tab", "Enter", "Delete", "Backspace", "F2", "Home", "End", " "].includes(e.key)) return;
+      if (e.key === "?") { e.preventDefault(); openShortcutsSheet(); }
+      else if (e.key === "Escape" && !$("#map-sheet").hidden) { closeSheets(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); doRedo(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") { e.preventDefault(); duplicateSelected(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key === ".") { e.preventDefault(); toggleCollapseSelected(); }
+      else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); reorderSelected(-1); }
+      else if (e.altKey && e.key === "ArrowDown") { e.preventDefault(); reorderSelected(1); }
+      else if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); promoteSelected(); }
+      else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); demoteSelected(); }
+      else if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); promoteSelected(); }
       else if (e.key === "Tab") { e.preventDefault(); addChild(); }
+      else if (e.key === " " && (ae === document.body || ae.closest(".mm-node"))) { e.preventDefault(); startEdit(selected); }
       else if (e.key === "Enter") { e.preventDefault(); addSibling(); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); }
       else if (e.key === "F2") { e.preventDefault(); startEdit(selected); }
