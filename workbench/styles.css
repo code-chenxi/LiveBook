@@ -421,13 +421,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .topnav a.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
 .search { height: 34px; border-radius: 8px; background: var(--surface); }
 .search input { font-size: 13px; }
-#theme, #lang-toggle {
+#theme {
   height: 34px; min-width: 34px; padding: 0 9px; flex: none;
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
   color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer;
   display: grid; place-items: center;
 }
-#theme:hover, #lang-toggle:hover { color: var(--text); }
+#theme:hover { color: var(--text); }
 body.reading .footer { display: none; }
 
 /* 通用按钮/卡片 */
@@ -1283,7 +1283,7 @@ body.detail-open { overflow: hidden; }
     font-size: 16px; font-weight: 700; letter-spacing: .01em;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #lang-toggle, #theme {
+  #theme {
     width: 36px; height: 36px; flex: none; border-radius: 999px;
     background: var(--surface); border: 1px solid var(--border);
     font-size: 12.5px;
@@ -2669,7 +2669,8 @@ body.lb-dialog-open { overflow: hidden; }
 /* 第三十四批：顶栏语言/主题精致化 + 实验室新建行与快捷入口紧凑（#83） */
 /* 语言分段控件：中 | EN 小胶囊，选中段实底，不再大圆圈堆叠中文 */
 .lang-seg {
-  display: inline-flex; flex: none; margin-left: auto; padding: 2px; gap: 2px;
+  display: inline-flex; flex-direction: row; align-items: center; width: auto; height: 32px;
+  flex: none; margin-left: auto; padding: 2px; gap: 2px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2, var(--surface));
 }
 .lang-seg button {
