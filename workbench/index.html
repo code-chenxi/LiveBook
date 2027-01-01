@@ -249,21 +249,22 @@
         <p class="muted anno-hint" data-i18n="annoHint">在正文里选中文字即可高亮、划线、写评论。</p>
         <div class="anno-tools">
           <input id="anno-search" type="search" placeholder="搜索批注…" data-i18n-ph="annoSearchPh" aria-label="搜索批注" data-i18n-aria="annoSearchAria" autocomplete="off">
-          <select id="anno-color" aria-label="按颜色筛选" data-i18n-aria="annoColorAria">
-            <option value="all" data-i18n="annoAllColors">全部颜色</option>
-            <option value="yellow" data-i18n="colorYellow">黄色</option>
-            <option value="green" data-i18n="colorGreen">绿色</option>
-            <option value="pink" data-i18n="colorPink">粉色</option>
-            <option value="blue" data-i18n="colorBlue">蓝色</option>
-          </select>
-          <select id="anno-kind" aria-label="按类型筛选" data-i18n-aria="annoKindAria">
-            <option value="all" data-i18n="annoAllKinds">全部类型</option>
-            <option value="highlight" data-i18n="kindHighlight">高亮</option>
-            <option value="underline" data-i18n="underline">下划线</option>
-            <option value="comment" data-i18n="kindComment">有评论</option>
-            <option value="legacy" data-i18n="legacyAnno">旧批注</option>
-          </select>
-          <span id="anno-count" class="muted" aria-live="polite"></span>
+          <div id="anno-color-chips" class="anno-chips" role="group" aria-label="按颜色筛选" data-i18n-aria="annoColorAria"></div>
+          <div id="anno-tag-chips" class="anno-chips" role="group" aria-label="按标签筛选" data-i18n-aria="annoTagFilterAria" hidden></div>
+          <div class="anno-tools-row">
+            <select id="anno-kind" aria-label="按类型筛选" data-i18n-aria="annoKindAria">
+              <option value="all" data-i18n="annoAllKinds">全部类型</option>
+              <option value="highlight" data-i18n="kindHighlight">高亮</option>
+              <option value="underline" data-i18n="underline">下划线</option>
+              <option value="comment" data-i18n="kindComment">有评论</option>
+              <option value="legacy" data-i18n="legacyAnno">旧批注</option>
+            </select>
+            <span id="anno-count" class="muted" aria-live="polite"></span>
+          </div>
+          <div class="anno-export-row">
+            <button type="button" id="anno-export-md" class="mini" data-i18n="annoExportMd" disabled>导出 Markdown</button>
+            <button type="button" id="anno-copy-all" class="mini" data-i18n="annoCopyAll" disabled>复制全部划线</button>
+          </div>
         </div>
         <div id="annotation-list"></div>
       </div>
@@ -289,6 +290,7 @@
   <div id="anno-pop" class="anno-pop" hidden>
     <p id="anno-pop-quote" class="anno-pop-quote"></p>
     <textarea id="anno-pop-comment" placeholder="评论…" data-i18n-ph="commentOnlyPh" aria-label="批注评论" data-i18n-aria="commentAria"></textarea>
+    <input id="anno-pop-tags" type="text" placeholder="#标签，空格分隔" data-i18n-ph="annoTagPh" aria-label="批注标签" data-i18n-aria="annoTagAria" autocomplete="off">
     <div class="sel-row">
       <button type="button" id="anno-pop-save" class="primary-btn" data-i18n="save">保存</button>
       <button type="button" id="anno-pop-delete" data-i18n="deleteAnnotation">删除批注</button>

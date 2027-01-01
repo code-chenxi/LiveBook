@@ -128,10 +128,83 @@ const LibraryCore = (() => {
     });
     return hits[0] || null;
   }
-  /* 批注筛选：query 搜引文/评论/页码，color/kind 为 all 时不过滤 */
+  /* 批注标签：存可选 tags 数组兼容旧数据（旧批注无此字段）；
+     输入 "#重点 复习，#公式" 解析成 ["重点","复习","公式"]，去重保序 */
+  function parseTags(input) {
+    const raw = Array.isArray(input) ? input.join(" ") : String(input || "");
+    const out = [], seen = new Set();
+    for (const part of raw.split(/[\s,，、;；]+/)) {
+      const tag = part.replace(/^#+/, "").trim().slice(0, 30);
+      if (!tag) continue;
+      const key = tag.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key); out.push(tag);
+      if (out.length >= 20) break;
+    }
+    return out;
+  }
+  const annoTags = (a) => parseTags(a && a.tags);
+  /* 全书标签汇总：按条数降序、同数按名称，供筛选胶囊 */
+  function collectTags(list) {
+    const counts = new Map();
+    for (const a of dedupeAnnotations(list))
+      for (const tag of annoTags(a)) counts.set(tag, (counts.get(tag) || 0) + 1);
+    return [...counts.entries()].map(([tag, count]) => ({ tag, count }))
+      .sort((x, y) => y.count - x.count || x.tag.localeCompare(y.tag, "zh-CN"));
+  }
+  /* 跨页批注同组只留首段（评论/标签整组同步，首段即代表） */
+  function dedupeAnnotations(list) {
+    const seen = new Set(), out = [];
+    for (const a of list || []) {
+      const key = a.groupId || a.id;
+      if (seen.has(key)) continue;
+      seen.add(key); out.push(a);
+    }
+    return out;
+  }
+  /* 导出顺序：按页码、再按创建时间，读起来跟书走 */
+  const sortAnnotations = (list) => dedupeAnnotations(list).sort((a, b) =>
+    (a.page || 0) - (b.page || 0) || (a.createdAt || 0) - (b.createdAt || 0));
+  /* 划线颜色记忆归一化：只认四色，其余回落黄色 */
+  const normalizeHlColor = (v) => ["yellow", "green", "pink", "blue"].includes(v) ? v : "yellow";
+  /* 整本批注导出 Markdown：引文块 + 评论 + 标签 + 页码分组。
+     labels 由调用方按当前语言传入，缺省中文。 */
+  function annotationsToMarkdown(title, list, labels) {
+    const L = Object.assign({ suffix: "批注", total: (n) => `共 ${n} 条`,
+      page: (n) => `第 ${n} 页`, comment: "评论", tags: "标签" }, labels || {});
+    const items = sortAnnotations(list);
+    const lines = [`# ${title} · ${L.suffix}`, "", `> ${L.total(items.length)}`, ""];
+    let lastPage = null;
+    for (const a of items) {
+      if (a.page !== lastPage) { lines.push(`## ${L.page(a.page)}`, ""); lastPage = a.page; }
+      const quote = String(a.quote || a.text || "").trim();
+      if (quote) for (const ql of quote.split(/\n+/)) lines.push(`> ${ql}`);
+      const comment = String(a.comment || "").trim();
+      const sep = /[^\x00-\xff]/.test(L.comment) ? "：" : ": ";
+      if (comment) lines.push("", `- ${L.comment}${sep}${comment}`);
+      const tags = annoTags(a);
+      if (tags.length) lines.push(`- ${L.tags}${sep}${tags.map((x) => "#" + x).join(" ")}`);
+      lines.push("");
+    }
+    return lines.join("\n").trimEnd() + "\n";
+  }
+  /* 一键复制全部划线：纯文本，引文 + 页码，评论跟在下一行 */
+  function annotationsToText(list, labels) {
+    const L = Object.assign({ page: (n) => `第 ${n} 页` }, labels || {});
+    return sortAnnotations(list).map((a) => {
+      const quote = String(a.quote || a.text || "").trim();
+      const comment = String(a.comment || "").trim();
+      const tags = annoTags(a);
+      let block = `${quote}（${L.page(a.page)}）`;
+      if (comment) block += `\n${comment}`;
+      if (tags.length) block += `\n${tags.map((x) => "#" + x).join(" ")}`;
+      return block;
+    }).join("\n\n");
+  }
+  /* 批注筛选：query 搜引文/评论/标签/页码，color/kind/tag 为 all/空时不过滤 */
   function filterAnnotations(list, filter) {
     const f = filter || {};
-    const q = String(f.query || "").trim().toLowerCase();
+    const q = String(f.query || "").trim().toLowerCase().replace(/^#/, "");
     return (list || []).filter((a) => {
       const legacy = !a.rects || !a.rects.length;
       if (f.color && f.color !== "all" && (legacy || (a.color || "yellow") !== f.color)) return false;
@@ -139,7 +212,9 @@ const LibraryCore = (() => {
       if (f.kind === "underline" && a.kind !== "underline") return false;
       if (f.kind === "comment" && !(a.comment || "").trim()) return false;
       if (f.kind === "legacy" && !legacy) return false;
-      if (q && !((a.quote || a.text || "") + " " + (a.comment || "") + " " + a.page).toLowerCase().includes(q)) return false;
+      if (f.tag && !annoTags(a).some((x) => x.toLowerCase() === String(f.tag).toLowerCase())) return false;
+      if (q && !((a.quote || a.text || "") + " " + (a.comment || "") + " " +
+        annoTags(a).join(" ") + " " + a.page).toLowerCase().includes(q)) return false;
       return true;
     });
   }
@@ -824,7 +899,7 @@ const LibraryCore = (() => {
     pink: { label: "粉", css: "rgba(255,138,188,.34)", solid: "#e5498a", rgb: [1, 0.54, 0.74] },
     blue: { label: "蓝", css: "rgba(110,190,255,.34)", solid: "#1f8ae0", rgb: [0.43, 0.75, 1] },
   };
-  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
+  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -2367,7 +2442,22 @@ const LB = typeof document !== "undefined" ? (() => {
       }).join("")).join("");
     });
   }
+  /* 划线颜色记住上次选择：工具条选中态 + 评论/下划线默认色 */
+  const hlColor = () => C.normalizeHlColor(localStorage.getItem("livebook-hl-color"));
+  function rememberHlColor(color) {
+    localStorage.setItem("livebook-hl-color", C.normalizeHlColor(color));
+    markSwatches();
+  }
+  function markSwatches() {
+    const curColor = hlColor();
+    document.querySelectorAll("[data-hl-color]").forEach((b) => {
+      const on = b.dataset.hlColor === curColor;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
   async function addAnnotation(kind, color, comment) {
+    rememberHlColor(color);
     const p = pendingSelection;
     if (!p) return;
     /* 跨页选字按页分段存，共享 groupId，列表里只显示一条、删除整组删 */
@@ -2558,6 +2648,7 @@ const LB = typeof document !== "undefined" ? (() => {
     lastSelBox = box;
     const tools = $("#sel-tools");
     tools.hidden = false;
+    markSwatches();
     $("#sel-comment-row").hidden = true;
     const placed = C.placeSelectionTools(box,
       { w: window.innerWidth, h: window.innerHeight },
@@ -2642,13 +2733,14 @@ const LB = typeof document !== "undefined" ? (() => {
     pop.style.top = Math.max(8, Math.min(window.innerHeight - popH - 8, clientY + 12)) + "px";
     $("#anno-pop-quote").textContent = a.quote || a.text || "";
     $("#anno-pop-comment").value = a.comment || "";
+    $("#anno-pop-tags").value = C.annoTags(a).map((x) => "#" + x).join(" ");
+    pop.style.setProperty("--anno-color", (C.COLORS[a.color] || C.COLORS.yellow).solid);
     $("#anno-pop-save").onclick = async () => {
-      a.comment = $("#anno-pop-comment").value.trim();
-      a.updatedAt = Date.now();
-      await put("annotations", a);
-      cur.annotations = await annotationsOf(cur.book.id);
+      await saveAnnotationFields(a, { comment: $("#anno-pop-comment").value.trim(),
+        tags: C.parseTags($("#anno-pop-tags").value) });
       pop.hidden = true;
       renderAnnotationList();
+      showToast(t("annoSaved"));
     };
     $("#anno-pop-delete").onclick = async () => {
       await deleteAnnotationGroup(a);
@@ -2659,38 +2751,94 @@ const LB = typeof document !== "undefined" ? (() => {
     };
     $("#anno-pop-close").onclick = () => { pop.hidden = true; };
   }
+  /* 评论/标签整组同步：跨页批注点哪一段改的都一致，列表与导出不丢 */
+  async function saveAnnotationFields(a, fields) {
+    const group = a.groupId ? cur.annotations.filter((x) => x.groupId === a.groupId) : [a];
+    for (const x of group) await put("annotations", { ...x, ...fields, updatedAt: Date.now() });
+    cur.annotations = await annotationsOf(cur.book.id);
+  }
   async function deleteAnnotationGroup(a) {
     const group = a.groupId ? cur.annotations.filter((x) => x.groupId === a.groupId) : [a];
     for (const x of group) await del("annotations", x.id);
     cur.annotations = await annotationsOf(cur.book.id);
   }
-  const annoFilter = { query: "", color: "all", kind: "all" };
+  const annoFilter = { query: "", color: "all", kind: "all", tag: "" };
+  const ANNO_COLOR_KEYS = { yellow: "colorYellow", green: "colorGreen", pink: "colorPink", blue: "colorBlue" };
+  function renderAnnoChips(deduped) {
+    /* 颜色筛选胶囊：全部 + 四色点，选中态描边 */
+    const colorBox = $("#anno-color-chips");
+    if (colorBox) {
+      colorBox.innerHTML = ["all", "yellow", "green", "pink", "blue"].map((c) => {
+        const on = annoFilter.color === c;
+        const dot = c === "all" ? "" :
+          `<span class="anno-chip-dot" style="background:${C.COLORS[c].solid}"></span>`;
+        const label = c === "all" ? t("annoAllColors") : t(ANNO_COLOR_KEYS[c]);
+        return `<button type="button" class="anno-chip ${on ? "active" : ""}" data-anno-color="${c}"
+          aria-pressed="${on}">${dot}${esc(label)}</button>`;
+      }).join("");
+      colorBox.querySelectorAll("[data-anno-color]").forEach((b) =>
+        b.addEventListener("click", () => { annoFilter.color = b.dataset.annoColor; renderAnnotationList(); }));
+    }
+    /* 标签筛选胶囊：有标签才出现，选中再点取消 */
+    const tagBox = $("#anno-tag-chips");
+    if (tagBox) {
+      const tags = C.collectTags(deduped);
+      if (annoFilter.tag && !tags.some((x) => x.tag === annoFilter.tag)) annoFilter.tag = "";
+      tagBox.hidden = !tags.length;
+      tagBox.innerHTML = tags.map(({ tag, count }) => {
+        const on = annoFilter.tag === tag;
+        return `<button type="button" class="anno-chip anno-tag-chip ${on ? "active" : ""}"
+          data-anno-tag="${esc(tag)}" aria-pressed="${on}">#${esc(tag)}<span class="anno-chip-count">${count}</span></button>`;
+      }).join("");
+      tagBox.querySelectorAll("[data-anno-tag]").forEach((b) =>
+        b.addEventListener("click", () => {
+          annoFilter.tag = annoFilter.tag === b.dataset.annoTag ? "" : b.dataset.annoTag;
+          renderAnnotationList();
+        }));
+    }
+    const exportBtn = $("#anno-export-md"), copyBtn = $("#anno-copy-all");
+    if (exportBtn) exportBtn.disabled = !deduped.length;
+    if (copyBtn) copyBtn.disabled = !deduped.length;
+  }
   function renderAnnotationList() {
-    /* 跨页批注同组只显示首段；筛选/搜索在去重后的列表上做 */
-    const seen = new Set();
-    const deduped = cur.annotations.filter((a) => {
-      const key = a.groupId || a.id;
-      if (seen.has(key)) return false;
-      seen.add(key); return true;
-    });
-    const list = C.filterAnnotations(deduped, annoFilter);
+    if (!cur) return;
+    /* 跨页批注同组只显示一张卡；筛选/搜索在去重后的列表上做 */
+    const deduped = C.dedupeAnnotations(cur.annotations);
+    renderAnnoChips(deduped);
+    const list = C.sortAnnotations(C.filterAnnotations(deduped, annoFilter));
     const countEl = $("#anno-count");
     if (countEl) countEl.textContent = deduped.length ? t("annoCount", list.length, deduped.length) : "";
     $("#annotation-list").innerHTML = list.length ? list.map((a) => {
       const legacy = !a.rects || !a.rects.length;
       const color = C.COLORS[a.color] || C.COLORS.yellow;
+      const tags = C.annoTags(a);
+      const kindLabel = legacy ? t("legacyAnno")
+        : a.kind === "underline" ? t("underline") : t(ANNO_COLOR_KEYS[a.color] || "colorYellow");
       return `
-      <div class="annotation ${a.page === cur.page ? "current" : ""}" data-anno="${a.id}">
-        <button type="button" class="annotation-main" data-goto-anno="${a.id}">
-          <span class="annotation-page">${esc(t("annoPage", a.page))}${legacy ? " · " + t("legacyAnno") : ""}</span>
-          ${legacy ? "" : `<span class="anno-dot" style="background:${color.css}"></span>`}
+      <article class="annotation anno-card ${a.page === cur.page ? "current" : ""}" data-anno="${a.id}"
+        style="--anno-color:${color.solid};--anno-soft:${color.css}">
+        <button type="button" class="annotation-main" data-goto-anno="${a.id}"
+          aria-label="${esc(t("annoJump", a.page))}">
+          <span class="anno-card-meta">
+            <span class="anno-page-pill">${esc(t("annoPage", a.page))}</span>
+            <span class="anno-kind">${esc(kindLabel)}</span>
+          </span>
           <span class="annotation-quote">${esc(a.quote || a.text || "")}</span>
           ${a.comment ? `<span class="annotation-text">${esc(a.comment)}</span>` : ""}
         </button>
-        <button type="button" class="mini" data-del-annotation="${a.id}">${t("delete")}</button>
-      </div>`;
-    }).join("") : `<p class="muted">${t(deduped.length ? "noAnnoMatch" : "noAnnotations")}</p>`;
-    $("#annotation-list").querySelectorAll("[data-goto-anno]").forEach((b) =>
+        ${tags.length ? `<div class="anno-card-tags">${tags.map((tag) =>
+          `<span class="anno-tag">#${esc(tag)}<button type="button" class="anno-tag-x"
+            data-remove-tag="${esc(tag)}" data-anno-id="${a.id}"
+            aria-label="${esc(t("annoRemoveTag", tag))}">×</button></span>`).join("")}</div>` : ""}
+        <div class="anno-card-foot">
+          <input type="text" class="anno-tag-input" data-tag-input="${a.id}"
+            placeholder="${esc(t("annoTagPh"))}" aria-label="${esc(t("annoTagAria"))}" autocomplete="off">
+          <button type="button" class="mini anno-del" data-del-annotation="${a.id}">${t("delete")}</button>
+        </div>
+      </article>`;
+    }).join("") : `<p class="muted anno-empty">${t(deduped.length ? "noAnnoMatch" : "noAnnotations")}</p>`;
+    const box = $("#annotation-list");
+    box.querySelectorAll("[data-goto-anno]").forEach((b) =>
       b.addEventListener("click", () => {
         const a = cur.annotations.find((x) => x.id === b.dataset.gotoAnno);
         if (!a) return;
@@ -2698,13 +2846,60 @@ const LB = typeof document !== "undefined" ? (() => {
         else renderHighlights(a.id);
         setTimeout(() => renderHighlights(), 1800);
       }));
-    $("#annotation-list").querySelectorAll("[data-del-annotation]").forEach((b) =>
+    box.querySelectorAll("[data-del-annotation]").forEach((b) =>
       b.addEventListener("click", async () => {
         const a = cur.annotations.find((x) => x.id === b.dataset.delAnnotation);
         if (a) await deleteAnnotationGroup(a);
         renderHighlights();
         renderAnnotationList();
       }));
+    box.querySelectorAll("[data-remove-tag]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const a = cur.annotations.find((x) => x.id === b.dataset.annoId);
+        if (!a) return;
+        await saveAnnotationFields(a, { tags: C.annoTags(a).filter((x) => x !== b.dataset.removeTag) });
+        renderAnnotationList();
+      }));
+    box.querySelectorAll("[data-tag-input]").forEach((input) =>
+      input.addEventListener("keydown", async (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const added = C.parseTags(input.value);
+        if (!added.length) return;
+        const a = cur.annotations.find((x) => x.id === input.dataset.tagInput);
+        if (!a) return;
+        await saveAnnotationFields(a, { tags: C.parseTags([...C.annoTags(a), ...added]) });
+        renderAnnotationList();
+        const again = box.querySelector(`[data-tag-input="${a.id}"]`);
+        if (again) again.focus();
+      }));
+  }
+  /* 整本批注导出 Markdown / 复制全部划线（不受当前筛选影响） */
+  function annoExportLabels() {
+    return { suffix: t("annotations"), total: (n) => t("annoMdTotal", n),
+      page: (n) => t("annoPage", n), comment: t("comment"), tags: t("annoTagsLabel") };
+  }
+  function exportAnnotationsMarkdown() {
+    if (!cur) return;
+    const items = C.dedupeAnnotations(cur.annotations);
+    if (!items.length) { showToast(t("noAnnotations")); return; }
+    const md = C.annotationsToMarkdown(displayTitle(cur.book), cur.annotations, annoExportLabels());
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+    a.download = `${displayTitle(cur.book)}-${t("annoMdSuffix")}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast(t("annoMdExported", items.length));
+  }
+  async function copyAllAnnotations() {
+    if (!cur) return;
+    const items = C.dedupeAnnotations(cur.annotations);
+    if (!items.length) { showToast(t("noAnnotations")); return; }
+    try {
+      await navigator.clipboard.writeText(
+        C.annotationsToText(cur.annotations, { page: (n) => t("annoPage", n) }));
+      showToast(t("annoCopiedAll", items.length));
+    } catch (e) { showToastMsg(t("copyFailed", e.message)); }
   }
   function markCurrentAnnotations() {
     if (!cur) return;
@@ -3138,10 +3333,12 @@ const LB = typeof document !== "undefined" ? (() => {
       shelfReadMode.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
       shelfReadMode.addEventListener("change", () => setReadMode(shelfReadMode.value));
     }
-    const annoSearch = $("#anno-search"), annoColor = $("#anno-color"), annoKind = $("#anno-kind");
+    const annoSearch = $("#anno-search"), annoKind = $("#anno-kind");
     if (annoSearch) annoSearch.addEventListener("input", () => { annoFilter.query = annoSearch.value; if (cur) renderAnnotationList(); });
-    if (annoColor) annoColor.addEventListener("change", () => { annoFilter.color = annoColor.value; if (cur) renderAnnotationList(); });
     if (annoKind) annoKind.addEventListener("change", () => { annoFilter.kind = annoKind.value; if (cur) renderAnnotationList(); });
+    const annoExportBtn = $("#anno-export-md"), annoCopyBtn = $("#anno-copy-all");
+    if (annoExportBtn) annoExportBtn.addEventListener("click", exportAnnotationsMarkdown);
+    if (annoCopyBtn) annoCopyBtn.addEventListener("click", copyAllAnnotations);
     const grid = $("#book-grid");
     const dropTargets = [grid, document.querySelector(".import-bar-wrap")].filter(Boolean);
     for (const target of dropTargets) {
@@ -3578,7 +3775,7 @@ const LB = typeof document !== "undefined" ? (() => {
 
     document.querySelectorAll("[data-hl-color]").forEach((b) =>
       b.addEventListener("click", () => addAnnotation("highlight", b.dataset.hlColor, "")));
-    $("#sel-underline").addEventListener("click", () => addAnnotation("underline", "yellow", ""));
+    $("#sel-underline").addEventListener("click", () => addAnnotation("underline", hlColor(), ""));
     $("#sel-copy").addEventListener("click", async () => {
       try {
         if (pendingSelection) await navigator.clipboard.writeText(pendingSelection.quote);
@@ -3592,7 +3789,7 @@ const LB = typeof document !== "undefined" ? (() => {
       $("#sel-comment-input").focus();
     });
     $("#sel-comment-save").addEventListener("click", () =>
-      addAnnotation("highlight", "yellow", $("#sel-comment-input").value.trim()));
+      addAnnotation("highlight", hlColor(), $("#sel-comment-input").value.trim()));
 
     $("#note-editor").addEventListener("input", () => {
       if (!cur) return;
