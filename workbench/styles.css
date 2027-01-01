@@ -3036,7 +3036,7 @@ body:has(#library:not([hidden])) .topbar { background: color-mix(in srgb, #f7f5f
   width: 100%; min-height: 50px; padding: 0 20px !important;
   border-radius: 14px; font-size: 15.5px !important; font-weight: 650; box-sizing: border-box;
 }
-.detail-sub-actions { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 8px; margin-top: 9px; }
+.detail-sub-actions { display: grid; grid-template-columns: 1.6fr 1fr; gap: 8px; margin-top: 9px; }
 .detail-sub-actions .ghost-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 42px; padding: 0 8px; border-radius: 12px;
@@ -3056,3 +3056,12 @@ body:has(#library:not([hidden])) .topbar { background: color-mix(in srgb, #f7f5f
   .detail-head h2 { font-size: 19px; }
   .detail-actions { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; }
 }
+
+/* 阅读卡重命名：书名旁小铅笔，底部只留导出与删除（#96） */
+#detail-title { display: flex; align-items: flex-start; gap: 6px; }
+.detail-rename-btn {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin-top: 1px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.detail-rename-btn:hover, .detail-rename-btn:focus-visible { background: var(--surface-2); color: var(--text); }
+.detail-rename-btn .ic-svg { width: 15px; height: 15px; }

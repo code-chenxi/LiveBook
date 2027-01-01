@@ -1473,7 +1473,7 @@ const LB = typeof document !== "undefined" ? (() => {
       <header class="detail-hero">
         <div class="detail-cover">${detailCoverHtml(book, title)}</div>
         <div class="detail-head">
-          <h2 id="detail-title">${esc(title)}</h2>
+          <h2 id="detail-title"><span>${esc(title)}</span><button type="button" class="detail-rename-btn" data-detail-rename aria-label="${t("rename")}" title="${t("rename")}">${ic("pencil")}</button></h2>
           ${info.publisher ? `<p class="detail-publisher">${esc(info.publisher)}</p>` : ""}
           ${info.isbn ? `<p class="detail-isbn">ISBN ${esc(info.isbn)}</p>` : ""}
           <p class="detail-head-meta">${info.pages} ${t("pages")} · ${fmtSize(info.size)}</p>
@@ -1510,7 +1510,6 @@ const LB = typeof document !== "undefined" ? (() => {
           ${ic("bookOpen")} ${info.started ? t("continueReading") : t("startReading")}</a>
         <div class="detail-sub-actions">
           <button type="button" class="ghost-btn" data-detail-export>${ic("export")} ${t("exportAnnotatedPdf")}</button>
-          <button type="button" class="ghost-btn" data-detail-rename>${ic("pencil")} ${t("rename")}</button>
           <button type="button" class="ghost-btn detail-delete" data-detail-delete>${ic("trash")} ${t("delete")}</button>
         </div>
         <p class="detail-status" data-detail-status aria-live="polite">${esc(detail.statusMsg || "")}</p>
