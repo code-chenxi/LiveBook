@@ -143,15 +143,17 @@ const MindmapCore = (() => {
   /* 手势判定：长按（静止够久）/ 双击（间隔够短且同节点） */
   const isLongPress = (ms, dist) => ms >= 480 && dist <= 10;
   const isDoubleTap = (gapMs, sameNode) => !!sameNode && gapMs >= 0 && gapMs <= 320;
-  /* 预览文字自适应：按节点宽反推字号，常见长度完整显示，
-     太长才缩到下限字号并截断加省略号（此前固定 10px 只剩 2 字） */
+  /* 预览文字自适应：按节点宽反推字号，常见长度完整显示；
+     超长文本宁可截断加省略号，字号也不低于可读下限 7.5px，
+     不再缩成 5px 极小字（看不清等于没显示） */
   function thumbTextFit(text, w, h, isRoot) {
     const raw = String(text || "");
     const unit = (ch) => ch.charCodeAt(0) > 255 ? 1 : ch === " " ? 0.35 : 0.58;
     const units = [...raw].reduce((n, ch) => n + unit(ch), 0) || 1;
     const avail = Math.max(10, w - 7);
-    let fs = Math.min(isRoot ? 11 : 10.5, avail / units, Math.max(6, h * 0.62));
-    fs = Math.max(5.2, fs);
+    const minFs = isRoot ? 8 : 7.5;
+    let fs = Math.min(isRoot ? 11 : 10.5, avail / units, Math.max(minFs, h * 0.62));
+    fs = Math.max(minFs, fs);
     if (units * fs <= avail + 0.5) return { fs, text: raw, full: true };
     let used = 0, shown = "";
     for (const ch of raw) {
@@ -368,7 +370,7 @@ if (typeof document !== "undefined") (() => {
         pv.nodes.map((n) => { const root = n.depth === 0;
           const fit = C.thumbTextFit(n.text, n.w, n.h, root);
           const fs = fit.fs;
-          const show = root || (n.w > 24 && n.h > 11);
+          const show = root || (n.w >= 20 && n.h > 11);
           return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? "var(--primary)" : C.branchColor(n.branch)}${root ? ";fill:var(--primary);stroke:var(--primary)" : ""}"/>${
           show ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${esc(fit.text)}</text>` : ""}</g>`; }).join("")
       }</svg></span>`;
