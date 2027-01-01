@@ -129,13 +129,63 @@ const LibraryCore = (() => {
     }
     return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
+  /* 文件大小：10240 MB 这类写法升到 GB，整数不带 .0 */
+  function fmtSize(n) {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let v = Math.max(0, Number(n) || 0), i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    const text = i === 0 ? String(Math.round(v))
+      : v >= 100 ? String(Math.round(v))
+      : v >= 10 ? String(Math.round(v * 10) / 10)
+      : String(Math.round(v * 100) / 100);
+    return text + " " + units[i];
+  }
+  const clampScale = (scale) => Math.max(0.3, Math.min(5, Number(scale) || 0.3));
+  /* 左右滑翻页判定：位移过阈值（屏宽 12%，48~90px）或快速轻扫，且横向明显占优 */
+  function classifySwipe(dx, dy, dt, width) {
+    if (Math.abs(dx) <= Math.abs(dy) * 1.4) return null;
+    const threshold = Math.min(90, Math.max(48, (width || 375) * 0.12));
+    const flick = Math.abs(dx) > 28 && Math.abs(dx) / Math.max(1, dt || 0) > 0.45;
+    if (Math.abs(dx) < threshold && !flick) return null;
+    return dx < 0 ? "next" : "prev";
+  }
+  /* 单页上下滑：只在已滚到页顶/页底时翻页，页内滚动不抢 */
+  function classifyVerticalSwipe(dx, dy, atTop, atBottom) {
+    if (Math.abs(dy) < 70 || Math.abs(dy) <= Math.abs(dx) * 1.4) return null;
+    if (dy < 0 && atBottom) return "next";
+    if (dy > 0 && atTop) return "prev";
+    return null;
+  }
+  /* 点按分区：左右各 22% 翻页，中间切换控制条 */
+  function tapZone(x, width) {
+    const r = width > 0 ? x / width : 0.5;
+    return r < 0.22 ? "prev" : r > 0.78 ? "next" : "center";
+  }
+  /* 双指捏合：按指距比例缩放，钳制范围 */
+  function pinchScale(startDist, curDist, startScale) {
+    if (!startDist || startDist <= 0) return clampScale(startScale);
+    return clampScale(startScale * (curDist / startDist));
+  }
+  const isLongPress = (dt, moved) => dt >= 450 && moved <= 10;
+  /* 手势总判定（纯逻辑）：多指=捏合，长按=选字，连续模式=原生滚动，
+     放大后单指=平移查看，未放大单页横滑=翻页，其余不抢 */
+  function decideGesture(g) {
+    if ((g.pointers || 1) >= 2) return "pinch";
+    if (g.longPress) return "select";
+    if (g.readMode === "scroll") return "scroll";
+    if (g.zoomed) return "pan";
+    const swipe = classifySwipe(g.dx || 0, g.dy || 0, g.dt || 0, g.width);
+    if (swipe) return "swipe-" + swipe;
+    if (Math.abs(g.dy || 0) > Math.abs(g.dx || 0)) return "scroll";
+    return "none";
+  }
   const COLORS = {
     yellow: { label: "黄", css: "rgba(255,213,79,.45)", rgb: [1, 0.84, 0.31] },
     green: { label: "绿", css: "rgba(129,199,132,.45)", rgb: [0.51, 0.78, 0.52] },
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, quotaCheck, textItemsToText, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -144,7 +194,7 @@ const LB = typeof document !== "undefined" ? (() => {
   const $ = (s) => document.querySelector(s);
   const C = LibraryCore;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const fmtSize = C.fmtSize;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
@@ -276,6 +326,11 @@ const LB = typeof document !== "undefined" ? (() => {
     const all = await getAll("books");
     const books = C.sortBooks(all, shelf.sort, shelf.query, displayTitle);
     $("#book-empty").hidden = all.length > 0;
+    const shelfSearchEl = $("#shelf-search"), shelfSortEl = $("#shelf-sort");
+    if (shelfSearchEl) shelfSearchEl.disabled = all.length === 0;
+    if (shelfSortEl) shelfSortEl.disabled = all.length === 0;
+    const readModeEl = $("#shelf-readmode");
+    if (readModeEl) readModeEl.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
     const noMatch = $("#book-no-match");
     if (noMatch) noMatch.hidden = !(all.length && !books.length);
     const importCard = `
@@ -359,7 +414,52 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#toggle-notes").setAttribute("aria-pressed", ui.notes ? "true" : "false");
     localStorage.setItem("livebook-reader-outline", ui.outline ? "1" : "0");
     localStorage.setItem("livebook-reader-notes", ui.notes ? "1" : "0");
-    if (cur && (cur.mode === "width" || cur.mode === "height")) requestAnimationFrame(() => renderPage());
+    $("#book-reader").classList.toggle("panel-open", ui.outline || ui.notes);
+    if (ui.outline || ui.notes) showControls();
+    else scheduleHideControls();
+  }
+
+  /* ---------- 沉浸控制条：点中央/鼠标移顶部浮出，无操作自动隐藏 ---------- */
+  let controlsTimer = null, controlsHover = false;
+  const controlsPinned = () => ui.outline || ui.notes || controlsHover ||
+    $("#reader-controls").contains(document.activeElement);
+  function showControls() {
+    $("#book-reader").classList.add("controls-visible");
+    scheduleHideControls();
+  }
+  function scheduleHideControls() {
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(() => {
+      if (!controlsPinned()) $("#book-reader").classList.remove("controls-visible");
+      else scheduleHideControls();
+    }, 2800);
+  }
+  function hideControls() {
+    clearTimeout(controlsTimer);
+    if (!controlsPinned()) $("#book-reader").classList.remove("controls-visible");
+  }
+  function toggleControls() {
+    if ($("#book-reader").classList.contains("controls-visible")) hideControls();
+    else showControls();
+  }
+  const fitWidthScale = () => C.fitScale("width", cur.baseW, cur.baseH,
+    $("#pdf-stage").clientWidth, $("#pdf-stage").clientHeight);
+  const isZoomed = () => !!cur && cur.scale > fitWidthScale() * 1.05;
+  /* 未放大单页：横向手势归我们翻页（touch-action pan-y），纵向仍原生滚动；
+     连续/放大：双向原生滚动平移，捏合仍归我们 */
+  function updateTouchAction() {
+    $("#pdf-stage").classList.toggle("swipe-x",
+      !!cur && cur.readMode === "single" && !isZoomed());
+  }
+  function scanHintHtml() {
+    return `<p id="scan-hint" class="scan-hint" hidden><span>${t("scanHint")}</span>` +
+      `<button type="button" class="scan-hint-close" data-dismiss-scan aria-label="${t("dismissHint")}">×</button></p>`;
+  }
+  function updateScanHint() {
+    const hint = $("#scan-hint");
+    if (!hint || !cur) return;
+    const dismissed = localStorage.getItem("livebook-scan-hint-dismissed") === "1";
+    hint.hidden = dismissed || cur.textPages.get(cur.page) !== false;
   }
 
   async function openBook(id) {
@@ -374,17 +474,21 @@ const LB = typeof document !== "undefined" ? (() => {
       scale: 1.4, mode: "width", rendering: false, pending: false, annotations: [], hasText: true,
       baseW: baseVp.width, baseH: baseVp.height,
       readMode: localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single",
-      rendered: new Map(), observer: null, keepObserver: null,
+      rendered: new Map(), textPages: new Map(), observer: null, keepObserver: null,
       generation: 0, renderTokens: new Map(), renderTasks: new Map(),
       outlinePages: [], outlineMarked: -2 };
     $("#book-title").textContent = displayTitle(book);
     document.title = displayTitle(book) + " · LiveBook";
     $("#page-total").textContent = doc.numPages;
+    const slider = $("#page-slider");
+    slider.max = doc.numPages; slider.value = cur.page;
     book.lastReadAt = Date.now();
     await put("books", book);
     cur.annotations = await annotationsOf(book.id);
+    ui.outline = false; ui.notes = false; /* 沉浸打开：面板默认收起，不沿用上次展开 */
     applyPanels();
     updateReadModeUi();
+    showControls(); /* 打开时短暂浮出控制条，几秒后自动隐藏 */
     await renderOutline();
     buildStage();
     await renderPage();
@@ -446,12 +550,14 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   function updatePageUi() {
     $("#page-input").value = cur.page;
-    $("#page-pct").textContent = Math.round((cur.page / cur.doc.numPages) * 100) + "%";
-    $("#zoom-pct").textContent = C.scaleToPercent(cur.scale) + "%";
-    document.querySelectorAll("[data-fit]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.fit === cur.mode);
-      b.setAttribute("aria-pressed", b.dataset.fit === cur.mode ? "true" : "false");
-    });
+    const pct = Math.round((cur.page / cur.doc.numPages) * 100);
+    $("#page-pct").textContent = pct + "%";
+    const slider = $("#page-slider");
+    slider.max = cur.doc.numPages;
+    if (document.activeElement !== slider) slider.value = cur.page;
+    $("#reader-progress-fill").style.width = pct + "%";
+    updateScanHint();
+    updateTouchAction();
     markOutline();
   }
 
@@ -494,6 +600,7 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   function buildStage() {
     const stage = $("#pdf-stage");
+    stage.dataset.mode = cur.readMode;
     cur.generation++;
     if (cur.observer) { cur.observer.disconnect(); cur.observer = null; }
     if (cur.keepObserver) { cur.keepObserver.disconnect(); cur.keepObserver = null; }
@@ -501,8 +608,9 @@ const LB = typeof document !== "undefined" ? (() => {
     cur.renderTasks.clear();
     cur.rendered.clear();
     if (cur.readMode === "scroll") {
-      stage.innerHTML = Array.from({ length: cur.doc.numPages }, (_, i) => wrapHtml(i + 1)).join("") +
-        `<p id="scan-hint" class="scan-hint" hidden>${t("scanHint")}</p>`;
+      stage.innerHTML = `<div class="stage-inner">` +
+        Array.from({ length: cur.doc.numPages }, (_, i) => wrapHtml(i + 1)).join("") +
+        `</div>` + scanHintHtml();
       sizePlaceholders();
       cur.observer = new IntersectionObserver((entries) => {
         for (const e of entries) if (e.isIntersecting) renderInto(+e.target.dataset.page);
@@ -513,9 +621,10 @@ const LB = typeof document !== "undefined" ? (() => {
       }, { root: stage, rootMargin: "2200px 0px" });
       stage.querySelectorAll(".page-wrap").forEach((w) => { cur.observer.observe(w); cur.keepObserver.observe(w); });
     } else {
-      stage.innerHTML = wrapHtml(cur.page) +
-        `<p id="scan-hint" class="scan-hint" hidden>${t("scanHint")}</p>`;
+      stage.innerHTML = `<div class="stage-inner">${wrapHtml(cur.page)}</div>` + scanHintHtml();
     }
+    updateTouchAction();
+    updateScanHint();
   }
   function sizePlaceholders() {
     const scale = stageScale();
@@ -568,11 +677,8 @@ const LB = typeof document !== "undefined" ? (() => {
     const textContent = await page.getTextContent();
     if (stale()) return;
     const hasText = textContent.items.some((i) => i.str && i.str.trim());
-    if (pageNum === cur.page) {
-      cur.hasText = hasText;
-      const hint = $("#scan-hint");
-      if (hint) hint.hidden = hasText || cur.readMode === "scroll";
-    }
+    cur.textPages.set(pageNum, hasText);
+    if (pageNum === cur.page) { cur.hasText = hasText; updateScanHint(); }
     if (hasText && window.pdfjsLib.renderTextLayer) {
       await window.pdfjsLib.renderTextLayer({
         textContentSource: textContent, container: textLayer, viewport: vp, textDivs: [],
@@ -608,19 +714,57 @@ const LB = typeof document !== "undefined" ? (() => {
     }
   }
   function updateReadModeUi() {
-    document.querySelectorAll("[data-readmode]").forEach((b) => {
-      const active = b.dataset.readmode === (cur ? cur.readMode : "single");
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", active ? "true" : "false");
-    });
+    const el = $("#shelf-readmode");
+    if (el) el.value = cur ? cur.readMode
+      : (localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single");
   }
+  /* 阅读模式在书架选一次记住，阅读页不放切换按钮 */
   function setReadMode(mode) {
-    if (!cur || cur.readMode === mode) return;
-    cur.readMode = mode;
     localStorage.setItem("livebook-read-mode", mode);
     updateReadModeUi();
+    if (!cur || cur.readMode === mode) return;
+    cur.readMode = mode;
     buildStage();
     renderPage().then(() => { if (mode === "scroll") gotoPage(cur.page); });
+  }
+  /* 缩放提交：预先摆好占位尺寸，锚点（捏合中心/光标）下的页面位置保持不动 */
+  function zoomTo(newScale, clientX, clientY) {
+    if (!cur) return;
+    const stage = $("#pdf-stage");
+    const wrap = document.querySelector(`#pdf-stage .page-wrap[data-page="${cur.page}"]`) ||
+      document.querySelector("#pdf-stage .page-wrap");
+    const cx = clientX == null ? stage.getBoundingClientRect().left + stage.clientWidth / 2 : clientX;
+    const cy = clientY == null ? stage.getBoundingClientRect().top + stage.clientHeight / 2 : clientY;
+    let fx = 0.5, fy = 0.5;
+    if (wrap) {
+      const r = wrap.getBoundingClientRect();
+      if (r.width) fx = (cx - r.left) / r.width;
+      if (r.height) fy = (cy - r.top) / r.height;
+    }
+    cur.mode = "custom";
+    cur.scale = C.clampScale(newScale);
+    invalidateRenders();
+    document.querySelectorAll("#pdf-stage .page-wrap").forEach((w) => {
+      w.style.width = (w.dataset.pw || cur.baseW) * cur.scale + "px";
+      w.style.height = (w.dataset.ph || cur.baseH) * cur.scale + "px";
+    });
+    if (wrap) {
+      const r = wrap.getBoundingClientRect();
+      stage.scrollLeft += (r.left + fx * r.width) - cx;
+      stage.scrollTop += (r.top + fy * r.height) - cy;
+    }
+    renderPage();
+  }
+  function zoomReset() {
+    if (!cur) return;
+    cur.mode = "width";
+    invalidateRenders();
+    renderPage();
+  }
+  function doubleTapZoom(clientX, clientY) {
+    if (!cur) return;
+    if (isZoomed()) zoomReset();
+    else zoomTo(fitWidthScale() * 2, clientX, clientY);
   }
 
   /* ---------- 划线批注 ---------- */
@@ -879,6 +1023,11 @@ const LB = typeof document !== "undefined" ? (() => {
       localStorage.setItem("livebook-shelf-sort", shelf.sort);
       renderLibrary();
     });
+    const shelfReadMode = $("#shelf-readmode");
+    if (shelfReadMode) {
+      shelfReadMode.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
+      shelfReadMode.addEventListener("change", () => setReadMode(shelfReadMode.value));
+    }
     const annoSearch = $("#anno-search"), annoColor = $("#anno-color"), annoKind = $("#anno-kind");
     if (annoSearch) annoSearch.addEventListener("input", () => { annoFilter.query = annoSearch.value; if (cur) renderAnnotationList(); });
     if (annoColor) annoColor.addEventListener("change", () => { annoFilter.color = annoColor.value; if (cur) renderAnnotationList(); });
@@ -888,20 +1037,29 @@ const LB = typeof document !== "undefined" ? (() => {
     ["dragleave", "drop"].forEach((e) => grid.addEventListener(e, (ev) => { ev.preventDefault(); grid.classList.remove("dragging"); }));
     grid.addEventListener("drop", (ev) => importFiles(ev.dataTransfer.files));
 
-    $("#page-prev").addEventListener("click", () => gotoPage(cur.page - 1));
-    $("#page-next").addEventListener("click", () => gotoPage(cur.page + 1));
+    $("#page-prev").addEventListener("click", () => { if (cur) gotoPage(cur.page - 1); showControls(); });
+    $("#page-next").addEventListener("click", () => { if (cur) gotoPage(cur.page + 1); showControls(); });
     $("#page-input").addEventListener("change", (e) => gotoPage(+e.target.value));
-    $("#zoom-out").addEventListener("click", () => { cur.mode = "custom"; cur.scale = Math.max(0.3, cur.scale / 1.2); invalidateRenders(); renderPage(); });
-    $("#zoom-in").addEventListener("click", () => { cur.mode = "custom"; cur.scale = Math.min(5, cur.scale * 1.2); invalidateRenders(); renderPage(); });
-    document.querySelectorAll("[data-fit]").forEach((b) =>
-      b.addEventListener("click", () => { cur.mode = b.dataset.fit; invalidateRenders(); renderPage(); }));
-    document.querySelectorAll("[data-readmode]").forEach((b) =>
-      b.addEventListener("click", () => setReadMode(b.dataset.readmode)));
+    const pageSlider = $("#page-slider");
+    pageSlider.addEventListener("input", () => {
+      $("#page-input").value = pageSlider.value;
+      $("#page-pct").textContent = Math.round((pageSlider.value / (cur ? cur.doc.numPages : 1)) * 100) + "%";
+      showControls();
+    });
+    pageSlider.addEventListener("change", () => gotoPage(+pageSlider.value));
     $("#toggle-outline").addEventListener("click", () => { ui.outline = !ui.outline; applyPanels(); });
     $("#toggle-notes").addEventListener("click", () => { ui.notes = !ui.notes; applyPanels(); });
+    /* 提取文字在笔记面板里；导出批注版在书架 ⋯ 菜单，阅读页不堆按钮 */
     $("#extract-text").addEventListener("click", extractText);
-    $("#export-annotated").addEventListener("click", () => {
-      if (cur) exportAnnotatedPdf(cur.book).catch((e) => alert(e.message));
+    const controls = $("#reader-controls");
+    controls.addEventListener("mouseenter", () => { controlsHover = true; showControls(); });
+    controls.addEventListener("mouseleave", () => { controlsHover = false; scheduleHideControls(); });
+    controls.addEventListener("focusin", showControls);
+    controls.addEventListener("focusout", scheduleHideControls);
+    controls.addEventListener("pointerdown", showControls);
+    /* 桌面：鼠标移到顶部浮出控制条 */
+    $("#book-reader").addEventListener("mousemove", (e) => {
+      if (e.clientY < 72) showControls();
     });
     $("#ocr-close").addEventListener("click", () => { $("#ocr-panel").hidden = true; });
     $("#ocr-copy").addEventListener("click", async () => {
@@ -918,9 +1076,20 @@ const LB = typeof document !== "undefined" ? (() => {
     });
 
     document.addEventListener("keydown", (e) => {
-      if ($("#book-reader").hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      if ($("#book-reader").hidden) return;
+      if (e.key === "Escape") {
+        if (ui.outline || ui.notes) { ui.outline = false; ui.notes = false; applyPanels(); }
+        $("#anno-pop").hidden = true;
+        hideSelectionTools();
+        hideControls();
+        return;
+      }
+      if (!cur || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
       if (e.key === "ArrowLeft" || e.key === "PageUp") gotoPage(cur.page - 1);
       if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { e.preventDefault(); gotoPage(cur.page + 1); }
+      if (e.key === "+" || e.key === "=") zoomTo(cur.scale * 1.2);
+      if (e.key === "-" || e.key === "_") zoomTo(cur.scale / 1.2);
+      if (e.key === "0") zoomReset();
     });
     let resizeTimer = null;
     window.addEventListener("resize", () => {
@@ -936,19 +1105,186 @@ const LB = typeof document !== "undefined" ? (() => {
     const stage = $("#pdf-stage");
     stage.addEventListener("mouseup", () => setTimeout(onSelectionEnd, 10));
     stage.addEventListener("touchend", () => setTimeout(onSelectionEnd, 10));
+    let suppressClickUntil = 0, lastTap = null;
     stage.addEventListener("click", (e) => {
+      if (e.target.closest("[data-dismiss-scan]")) {
+        localStorage.setItem("livebook-scan-hint-dismissed", "1");
+        updateScanHint();
+        return;
+      }
+      if (Date.now() < suppressClickUntil) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) return; /* 选字划线优先，不翻页不切控制条 */
+      if (!cur) return;
+      if (e.target.closest("button, a, input, select, textarea")) return;
+      /* 批注在 PDF 页面内：点高亮就地弹出评论 */
+      const wrap = e.target.closest(".page-wrap");
+      if (wrap) {
+        const wrapRect = wrap.getBoundingClientRect();
+        const fx = (e.clientX - wrapRect.left) / wrapRect.width;
+        const fy = (e.clientY - wrapRect.top) / wrapRect.height;
+        const hit = C.hitAnnotation(cur.annotations, +wrap.dataset.page, fx, fy);
+        if (hit) { openAnnotationPopover(hit, e.clientX, e.clientY); return; }
+      }
+      $("#anno-pop").hidden = true;
+      hideSelectionTools();
+      const stageRect = stage.getBoundingClientRect();
+      const zone = C.tapZone(e.clientX - stageRect.left, stageRect.width);
+      const now = Date.now();
+      const isDouble = lastTap && now - lastTap.t < 320 &&
+        Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 48;
+      lastTap = { t: now, x: e.clientX, y: e.clientY };
+      if (cur.readMode === "single" && !isZoomed() && zone !== "center") {
+        gotoPage(cur.page + (zone === "next" ? 1 : -1)); /* 点左右边缘翻页 */
+        return;
+      }
+      if (isDouble) { doubleTapZoom(e.clientX, e.clientY); lastTap = null; return; }
+      toggleControls(); /* 点中央（连续/放大时点任意处）切换控制条 */
+    });
+
+    /* ---------- 触摸手势：滑翻页 / 捏合缩放 / 长按选字不抢 ----------
+       iOS Safari：touchstart/touchend passive，touchmove 非 passive 且只在
+       确认横滑或捏合时 preventDefault；连续模式与放大平移全程原生滚动。 */
+    let gesture = null;
+    const inner = () => stage.querySelector(".stage-inner");
+    const resetInnerTransform = (animate) => {
+      const el = inner();
+      if (!el) return;
+      el.style.transition = animate ? "transform .18s ease" : "";
+      el.style.transform = "";
+      if (animate) setTimeout(() => { el.style.transition = ""; }, 200);
+    };
+    const touchDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    stage.addEventListener("touchstart", (e) => {
+      if (!cur) return;
+      if (e.touches.length === 2) {
+        if (gesture && gesture.longTimer) clearTimeout(gesture.longTimer);
+        resetInnerTransform(false);
+        gesture = { type: "pinch", startDist: touchDist(e.touches[0], e.touches[1]),
+          startScale: cur.scale, pendingScale: cur.scale,
+          cx: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+          cy: (e.touches[0].clientY + e.touches[1].clientY) / 2 };
+        suppressClickUntil = Date.now() + 400;
+      } else if (e.touches.length === 1) {
+        const t0 = e.touches[0];
+        gesture = { type: "track", x: t0.clientX, y: t0.clientY, t: Date.now(),
+          moved: 0, locked: null, longPress: false, longTimer: null };
+        gesture.longTimer = setTimeout(() => {
+          if (gesture && gesture.type === "track" && gesture.moved <= 10)
+            gesture.longPress = true; /* 长按选字：之后不翻页 */
+        }, 450);
+      }
+    }, { passive: true });
+    stage.addEventListener("touchmove", (e) => {
+      if (!cur || !gesture) return;
+      if (gesture.type === "pinch" && e.touches.length === 2) {
+        e.preventDefault();
+        const dist = touchDist(e.touches[0], e.touches[1]);
+        gesture.pendingScale = C.pinchScale(gesture.startDist, dist, gesture.startScale);
+        gesture.cx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        gesture.cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const el = inner();
+        if (el) {
+          const r = el.getBoundingClientRect();
+          el.style.transition = "";
+          el.style.transformOrigin = (gesture.cx - r.left) + "px " + (gesture.cy - r.top) + "px";
+          el.style.transform = "scale(" + (gesture.pendingScale / gesture.startScale) + ")";
+        }
+        return;
+      }
+      if (gesture.type !== "track" || e.touches.length !== 1) return;
+      const t0 = e.touches[0];
+      const dx = t0.clientX - gesture.x, dy = t0.clientY - gesture.y;
+      gesture.moved = Math.max(gesture.moved, Math.hypot(dx, dy));
+      if (gesture.moved > 10 && gesture.longTimer) { clearTimeout(gesture.longTimer); gesture.longTimer = null; }
+      if (gesture.longPress) return;
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed) return;
+      if (cur.readMode === "scroll" || isZoomed()) return; /* 原生滚动/平移，不拦截 */
+      if (!gesture.locked && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3)
+        gesture.locked = "swipe";
+      if (gesture.locked === "swipe") {
+        e.preventDefault();
+        const atEdge = (dx > 0 && cur.page <= 1) || (dx < 0 && cur.page >= cur.doc.numPages);
+        const el = inner();
+        if (el) {
+          el.style.transition = "";
+          el.style.transform = "translateX(" + (atEdge ? dx * 0.35 : dx) + "px)"; /* 跟手，首末页阻尼 */
+        }
+        suppressClickUntil = Date.now() + 400;
+      }
+    }, { passive: false });
+    const endGesture = (e) => {
+      if (!cur || !gesture) return;
+      if (gesture.longTimer) clearTimeout(gesture.longTimer);
+      if (gesture.type === "pinch") {
+        if (e.touches && e.touches.length >= 2) return;
+        const { pendingScale, startScale, cx, cy } = gesture;
+        gesture = null;
+        resetInnerTransform(false);
+        suppressClickUntil = Date.now() + 400;
+        if (Math.abs(pendingScale / startScale - 1) > 0.02) zoomTo(pendingScale, cx, cy);
+        return;
+      }
+      const g = gesture;
+      gesture = null;
+      if (g.locked === "swipe") {
+        const t0 = e.changedTouches && e.changedTouches[0];
+        const dx = t0 ? t0.clientX - g.x : 0, dy = t0 ? t0.clientY - g.y : 0;
+        const dir = C.classifySwipe(dx, dy, Date.now() - g.t, stage.clientWidth);
+        resetInnerTransform(!dir);
+        suppressClickUntil = Date.now() + 400;
+        if (dir) gotoPage(cur.page + (dir === "next" ? 1 : -1));
+        return;
+      }
+      /* 单页上下滑到页顶/页底再滑翻页（页内滚动不抢） */
+      if (!g.longPress && cur.readMode === "single" && !isZoomed() && e.changedTouches && e.changedTouches[0]) {
+        const t0 = e.changedTouches[0];
+        const atTop = stage.scrollTop <= 4;
+        const atBottom = stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 4;
+        const dir = C.classifyVerticalSwipe(t0.clientX - g.x, t0.clientY - g.y, atTop, atBottom);
+        if (dir) { suppressClickUntil = Date.now() + 400; gotoPage(cur.page + (dir === "next" ? 1 : -1)); }
+      }
+    };
+    stage.addEventListener("touchend", endGesture, { passive: true });
+    stage.addEventListener("touchcancel", () => {
+      if (gesture && gesture.longTimer) clearTimeout(gesture.longTimer);
+      gesture = null;
+      resetInnerTransform(true);
+    }, { passive: true });
+
+    /* 桌面滚轮：Ctrl/⌘+滚轮缩放；单页整页可见时滚轮翻页（带冷却防连翻） */
+    let wheelZoom = null, wheelFlipAt = 0, wheelAcc = 0;
+    stage.addEventListener("wheel", (e) => {
       if (!cur) return;
-      const wrap = e.target.closest(".page-wrap");
-      if (!wrap) return;
-      const wrapRect = wrap.getBoundingClientRect();
-      const fx = (e.clientX - wrapRect.left) / wrapRect.width;
-      const fy = (e.clientY - wrapRect.top) / wrapRect.height;
-      const hit = C.hitAnnotation(cur.annotations, +wrap.dataset.page, fx, fy);
-      if (hit) openAnnotationPopover(hit, e.clientX, e.clientY);
-      else { $("#anno-pop").hidden = true; hideSelectionTools(); }
-    });
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (!wheelZoom) wheelZoom = { scale: cur.scale, cx: e.clientX, cy: e.clientY, timer: null };
+        wheelZoom.scale = C.clampScale(wheelZoom.scale * Math.exp(-e.deltaY * 0.002));
+        wheelZoom.cx = e.clientX; wheelZoom.cy = e.clientY;
+        const el = inner();
+        if (el) {
+          const r = el.getBoundingClientRect();
+          el.style.transformOrigin = (e.clientX - r.left) + "px " + (e.clientY - r.top) + "px";
+          el.style.transform = "scale(" + (wheelZoom.scale / cur.scale) + ")";
+        }
+        clearTimeout(wheelZoom.timer);
+        wheelZoom.timer = setTimeout(() => {
+          const z = wheelZoom; wheelZoom = null;
+          resetInnerTransform(false);
+          zoomTo(z.scale, z.cx, z.cy);
+        }, 140);
+        return;
+      }
+      if (cur.readMode === "single" && stage.scrollHeight <= stage.clientHeight + 4) {
+        wheelAcc += e.deltaY;
+        if (Math.abs(wheelAcc) > 60 && Date.now() - wheelFlipAt > 600) {
+          wheelFlipAt = Date.now();
+          gotoPage(cur.page + (wheelAcc > 0 ? 1 : -1));
+          wheelAcc = 0;
+        }
+      }
+    }, { passive: false });
     let scrollTimer = null;
     stage.addEventListener("scroll", () => {
       if (!cur || cur.readMode !== "scroll") return;
@@ -1035,8 +1371,14 @@ const LB = typeof document !== "undefined" ? (() => {
       document.title = t("navLibrary") + " · LiveBook";
       renderLibrary().catch((e) => { $("#book-empty").hidden = false; $("#book-empty").textContent = t("listLoadFailed", e.message); });
     }
+    if (view !== "book") {
+      clearTimeout(controlsTimer);
+      $("#book-reader").classList.remove("controls-visible", "panel-open");
+    }
     if (view === "book") {
       $("#book-title").textContent = t("loading");
+      $("#pdf-stage").innerHTML = `<div class="skeleton skeleton-page"></div>`;
+      showControls();
       openBook(bookId).catch((e) => { $("#book-title").textContent = t("listLoadFailed", e.message); });
     }
   }
@@ -1049,8 +1391,10 @@ const LB = typeof document !== "undefined" ? (() => {
       renderAnnotationList();
       renderNotePreview();
       renderOutline().catch(() => {});
-      const hint = $("#scan-hint");
-      if (hint) hint.textContent = t("scanHint");
+      const hintSpan = document.querySelector("#scan-hint span");
+      if (hintSpan) hintSpan.textContent = t("scanHint");
+      const dismissBtn = document.querySelector("[data-dismiss-scan]");
+      if (dismissBtn) dismissBtn.setAttribute("aria-label", t("dismissHint"));
     }
   });
   bind();

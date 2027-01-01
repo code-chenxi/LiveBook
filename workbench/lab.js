@@ -281,6 +281,9 @@ if (typeof document !== "undefined") (() => {
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const fmtTime = (v) => new Date(v).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const fmtBytes = (n) => { const u = ["B", "KB", "MB", "GB"]; let v = Math.max(0, n || 0), i = 0;
+    while (v >= 1024 && i < 3) { v /= 1024; i++; }
+    return (i === 0 || v >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + " " + u[i]; };
   const quoteBook = (title) => (window.LiveBookI18N && window.LiveBookI18N.lang === "en" ? "“" + title + "”" : "《" + title + "》");
   const sampleFor = (lang) => (window.LiveBookI18N && window.LiveBookI18N.lang === "en" ? C.SAMPLES_EN[lang] : C.SAMPLES[lang]);
   const runLabels = () => ({ functionLabel: t("functionLabel", "{a}"), anonymous: t("anonymous"),
@@ -358,6 +361,8 @@ if (typeof document !== "undefined") (() => {
       String(l.bookTitle || "").toLowerCase().includes(q));
     $("#lab-error").hidden = true;
     $("#lab-empty").hidden = labs.length > 0;
+    const labSearchEl = $("#lab-search");
+    if (labSearchEl) labSearchEl.disabled = labs.length === 0;
     $("#lab-no-match").hidden = !(labs.length && !visible.length);
     $("#lab-grid").innerHTML = visible.map((l) => {
       const info = C.langInfo(l.lang);
@@ -758,7 +763,7 @@ if (typeof document !== "undefined") (() => {
       if (file.size > C.LIMITS.sqliteBytes) {
         outputIsHint = false;
         setOutput(linesHtml([t("dbTooLarge",
-          (file.size / 1048576).toFixed(1) + " MB", (C.LIMITS.sqliteBytes / 1048576) + " MB")]));
+          fmtBytes(file.size), fmtBytes(C.LIMITS.sqliteBytes))]));
         return;
       }
       if (!confirm(t("importDbConfirm"))) return;
@@ -780,6 +785,7 @@ if (typeof document !== "undefined") (() => {
   }
 
   function show(viewName, labId) {
+    document.body.classList.remove("reading");
     if (viewName !== "editor") flushSave();
     for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor"])
       $("#" + id).hidden = true;

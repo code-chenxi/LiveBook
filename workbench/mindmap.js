@@ -603,6 +603,7 @@ if (typeof document !== "undefined") (() => {
   }
 
   function show(viewName, mapId) {
+    document.body.classList.remove("reading");
     $("#home").hidden = true;
     $("#reader").hidden = true;
     $("#library").hidden = true;

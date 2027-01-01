@@ -126,7 +126,7 @@ const DocCore = (() => {
   }
   /* 目录当前章节：最后一个顶部已滚过判定线的标题下标，无则 -1 */
   function currentTocIndex(offsets, scrollY, lead) {
-    lead = lead == null ? 120 : lead;
+    lead = lead == null ? 80 : lead;
     let idx = -1;
     for (let i = 0; i < offsets.length; i++) if (offsets[i] <= scrollY + lead) idx = i;
     return idx;
@@ -137,7 +137,13 @@ const DocCore = (() => {
     return Object.fromEntries(entries.slice(0, keep || 50));
   }
 
-  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory };
+  /* 卡片摘要：原文比摘要长时补省略号，不硬截断 */
+  function excerptText(excerpt, fullLength) {
+    const text = String(excerpt ?? "");
+    if (fullLength != null && fullLength > text.length && !text.endsWith("…")) return text + "…";
+    return text;
+  }
+  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
 
@@ -215,7 +221,8 @@ window.addEventListener("pagehide", saveScrollMemory);
 function updateTocCurrent() {
   if (!tocItems.length || $("#reader").hidden) return;
   const offsets = tocItems.map((x) => x.headEl.getBoundingClientRect().top + window.scrollY);
-  const idx = DocCore.currentTocIndex(offsets, window.scrollY);
+  /* 判定线取视口上三分之一，高亮跟随当前可见标题 */
+  const idx = DocCore.currentTocIndex(offsets, window.scrollY, Math.round(window.innerHeight / 3));
   tocItems.forEach((x, i) => {
     const on = i === idx;
     if (x.linkEl.classList.contains("current") !== on) {
@@ -242,7 +249,7 @@ function renderList() {
     ${visible.filter((d) => d.group === g).map((d) => {
       /* 正文命中时摘要显示命中上下文；标题与摘要都高亮命中词 */
       const snippet = q ? searchSnippet(d.text, query.trim()) : null;
-      const excerpt = snippet && snippet.matched ? snippet.text : d.excerpt;
+      const excerpt = snippet && snippet.matched ? snippet.text : DocCore.excerptText(d.excerpt, d.text.length);
       return `
       <a class="doc-row" href="#/doc/${encodeURI(d.path)}">
         <span class="doc-head"><span class="doc-title">${highlightHtml(d.title, query)}</span>${d.date ? `<span class="doc-date">${d.date}</span>` : ""}</span>
@@ -305,6 +312,18 @@ async function route() {
   }
   docMissing = false;
   document.title = doc.title + " · LiveBook";
+  /* 先回顶部并显示骨架，旧列表滚动位置不带进阅读页；
+     有保存位置（重访）渲染后恢复，没有（首次）停在顶部 */
+  currentDocPath = null;
+  tocItems = [];
+  $("#article").innerHTML = `<div class="article-skeleton" role="status" aria-label="${esc(t("loading"))}">` +
+    `<div class="skeleton skeleton-title"></div><div class="skeleton skeleton-line"></div>` +
+    `<div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div>` +
+    `<div class="skeleton skeleton-card"></div><div class="skeleton skeleton-line"></div>` +
+    `<div class="skeleton skeleton-line short"></div></div>`;
+  $("#toc").innerHTML = "";
+  closeMobileToc();
+  window.scrollTo(0, 0);
   let md;
   try {
     const res = await fetch("content/" + encodeURI(doc.path));
@@ -393,10 +412,12 @@ fetch("index.json")
     renderGroups();
     renderList();
     route();
+    $("#page-loading").hidden = true;
   })
   .catch(() => {
     $("#stats").textContent = t("docsLoadFailed");
     route();
+    $("#page-loading").hidden = true;
   });
 window.addEventListener("hashchange", route);
 document.addEventListener("livebook-lang", () => {

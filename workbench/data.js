@@ -226,7 +226,17 @@ const DataCore = (() => {
     return plan;
   }
 
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, backupFileName, planImport, FORMAT, VERSION, DEFAULT_MSGS };
+  /* 文件大小：升到合适单位，整数不带 .0（10240 MB -> 10 GB） */
+  function fmtSize(n) {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let v = Math.max(0, Number(n) || 0), i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    const text = i === 0 || v >= 100 ? String(Math.round(v))
+      : v >= 10 ? String(Math.round(v * 10) / 10)
+      : String(Math.round(v * 100) / 100);
+    return text + " " + units[i];
+  }
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -234,7 +244,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 if (typeof document !== "undefined") (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtSize = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const fmtSize = DataCore.fmtSize;
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const coreMsgs = () => ({ invalidZip: t("invalidZip"), zipCorrupt: t("zipCorrupt"),
@@ -306,7 +316,7 @@ if (typeof document !== "undefined") (() => {
     ];
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
       `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") +
-      (quota ? `<p class="muted">${esc(quota)}。${esc(t("quotaNote"))}</p>` : "");
+      (quota ? `<p class="muted">${esc(quota)} ${esc(t("quotaNote"))}</p>` : "");
   }
 
   async function exportAll() {
@@ -518,6 +528,7 @@ if (typeof document !== "undefined") (() => {
     $("#data-import-cancel").addEventListener("click", () => { pending = null; $("#data-preview").hidden = true; });
   }
   function show() {
+    document.body.classList.remove("reading");
     for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor", "labs", "lab-editor"])
       $("#" + id).hidden = true;
     $("#data").hidden = false;
