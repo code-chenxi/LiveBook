@@ -384,47 +384,67 @@
     <span class="shelf-tools">
       <input id="lab-search" type="search" placeholder="搜索实验…" data-i18n-ph="labSearchPh" aria-label="搜索实验" data-i18n-aria="labSearchAria" autocomplete="off" disabled>
     </span>
-    <span class="head-actions new-lab-group">
-      <label class="new-lab-label" for="lab-new-lang" data-i18n="newLabLang">新建实验语言</label>
-      <select id="lab-new-lang" aria-label="新建实验语言" data-i18n-aria="labLangAria">
-        <option value="js">JavaScript</option>
-        <option value="python">Python</option>
-        <option value="sql">SQL</option>
-      </select>
-      <button id="lab-new" type="button" class="primary-btn" data-i18n="newLab">新建实验</button>
+    <span class="head-actions">
+      <button id="lab-new" type="button" class="primary-btn lab-new-btn"><span class="ic" data-icon="plus" aria-hidden="true"></span><span data-i18n="newLab">新建实验</span></button>
     </span>
   </section>
   <p class="stats" data-i18n="labsHint">代码在浏览器里直接运行，实验和运行记录存在这台设备本地，不上传。</p>
   <section id="lab-grid" class="map-grid" aria-live="polite"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></section>
-  <p id="lab-empty" class="empty" hidden data-i18n="labEmpty">还没有实验，选个语言新建一个。</p>
+  <p id="lab-empty" class="empty" hidden data-i18n="labEmpty">还没有实验，点「新建实验」选个模板开始。</p>
   <div class="empty-extra" data-for="lab-empty"><p class="empty-tip" data-i18n="labEmptyTip"></p><nav class="quick-row"><a href="#/library"><span class="ic" data-icon="library" aria-hidden="true"></span><span data-i18n="quickToLibrary"></span></a><a href="#/mindmaps"><span class="ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="quickToMaps"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
   <p id="lab-no-match" class="empty" hidden data-i18n="labNoMatch">没有匹配的实验，换个关键词试试。</p>
   <p id="lab-error" class="empty" hidden></p>
+  <div id="lab-template-wrap" class="lab-template-wrap" hidden>
+    <div class="lab-template-backdrop" data-template-close></div>
+    <section class="lab-template-sheet" role="dialog" aria-modal="true" aria-labelledby="lab-template-title">
+      <div class="lab-template-head">
+        <div>
+          <h2 id="lab-template-title" data-i18n="templateTitle">选择模板</h2>
+          <p data-i18n="templateHint">空白开始，或选一套现成模板改着跑。</p>
+        </div>
+        <button type="button" class="lab-icon-btn" data-template-close aria-label="关闭" data-i18n-aria="close"><span class="ic" data-icon="x" aria-hidden="true"></span></button>
+      </div>
+      <div id="lab-template-list" class="lab-template-list"></div>
+    </section>
+  </div>
 </main>
 
 <main id="lab-editor" class="page lab-editor" hidden>
-  <div class="book-reader-head">
-    <a class="back" href="#/labs" data-i18n="backLabs">← 实验</a>
-    <span id="lab-lang-badge" class="lab-badge"></span>
-    <h1 id="lab-title" data-i18n-title="editTitleHint" title="点击标题可重命名">加载中…</h1>
-    <button id="lab-rename" type="button" class="mini" data-i18n="rename">重命名</button>
-    <select id="lab-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
-    <span id="lab-status" class="muted" aria-live="polite"></span>
-  </div>
-  <div class="map-toolbar">
-    <button id="lab-sample" type="button" class="mini" data-i18n="fillSample">填充示例</button>
-    <button id="lab-clear" type="button" class="mini" data-i18n="clearOutput">清空输出</button>
-    <span id="lab-sql-tools" hidden>
-      <span class="toolbar-sep"></span>
-      <button id="lab-db-export" type="button" class="mini" data-i18n="exportSqlite">导出 .sqlite</button>
-      <button id="lab-db-import" type="button" class="mini" data-i18n="importSqlite">导入 .sqlite</button>
-      <input id="lab-db-import-input" type="file" accept=".sqlite,.db,application/vnd.sqlite3" hidden>
-    </span>
+  <div class="lab-topbar">
+    <a class="lab-back" href="#/labs" aria-label="返回实验" data-i18n-aria="backLabsAria"><span class="ic" data-icon="chevronLeft" aria-hidden="true"></span><span data-i18n="navLab">实验</span></a>
+    <div class="lab-title-wrap">
+      <h1 id="lab-title" data-i18n-title="editTitleHint" title="点击标题可重命名">加载中…</h1>
+      <span id="lab-lang-badge" class="lab-badge"></span>
+      <span id="lab-pin-badge" class="lab-pin-badge" hidden><span class="ic" data-icon="pin" aria-hidden="true"></span><span data-i18n="pinnedLab">已置顶</span></span>
+    </div>
+    <span id="lab-status" class="lab-status" aria-live="polite"></span>
+    <button id="lab-run" type="button" class="primary-btn lab-run-btn"><span class="ic" data-icon="play" aria-hidden="true"></span><span id="lab-run-label" data-i18n="run">运行</span><kbd>Ctrl+Enter</kbd></button>
+    <div class="lab-menu-wrap">
+      <button id="lab-more" type="button" class="lab-icon-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="lab-menu" aria-label="更多" data-i18n-aria="moreActions"><span class="ic" data-icon="more" aria-hidden="true"></span></button>
+      <div id="lab-menu" class="lab-menu" role="menu" hidden>
+        <button id="lab-rename" type="button" role="menuitem"><span class="ic" data-icon="pencil" aria-hidden="true"></span><span data-i18n="rename">重命名</span></button>
+        <button id="lab-pin" type="button" role="menuitem"><span class="ic" data-icon="pin" aria-hidden="true"></span><span id="lab-pin-label" data-i18n="pinLab">置顶</span></button>
+        <button id="lab-duplicate" type="button" role="menuitem"><span class="ic" data-icon="copy" aria-hidden="true"></span><span data-i18n="duplicateLab">复制实验</span></button>
+        <button id="lab-sample" type="button" role="menuitem"><span class="ic" data-icon="code" aria-hidden="true"></span><span data-i18n="fillSample">填充示例</span></button>
+        <div class="lab-menu-sep"></div>
+        <label class="lab-menu-book"><span><span class="ic" data-icon="link" aria-hidden="true"></span><span data-i18n="linkedBook">关联书籍</span></span>
+          <select id="lab-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
+        </label>
+        <div id="lab-sql-tools" hidden>
+          <button id="lab-db-export" type="button" role="menuitem"><span class="ic" data-icon="export" aria-hidden="true"></span><span data-i18n="exportSqlite">导出 .sqlite</span></button>
+          <button id="lab-db-import" type="button" role="menuitem"><span class="ic" data-icon="import" aria-hidden="true"></span><span data-i18n="importSqlite">导入 .sqlite</span></button>
+          <input id="lab-db-import-input" type="file" accept=".sqlite,.db,application/vnd.sqlite3" hidden>
+        </div>
+        <div class="lab-menu-sep"></div>
+        <button id="lab-delete" type="button" role="menuitem" class="danger"><span class="ic" data-icon="trash" aria-hidden="true"></span><span data-i18n="delete">删除</span></button>
+      </div>
+    </div>
   </div>
   <div class="lab-layout">
     <section class="lab-code-col">
-      <div class="lab-code-head"><h2><span class="ic" data-icon="code" aria-hidden="true"></span><span data-i18n="codeTitle">代码</span></h2>
-        <button id="lab-run" type="button" class="primary-btn lab-run-btn"><span id="lab-run-label" data-i18n="run">运行</span> <kbd>Ctrl+Enter</kbd></button>
+      <div class="lab-code-head">
+        <span class="lab-file-tab"><span class="ic" data-icon="code" aria-hidden="true"></span><span id="lab-file-tab">main.js</span></span>
+        <span id="lab-code-meta" class="lab-code-meta"></span>
       </div>
       <div class="lab-code-wrap" aria-label="代码编辑器" data-i18n-aria="codeEditorAria">
         <pre id="lab-lines" aria-hidden="true">1</pre>
@@ -435,11 +455,24 @@
       </div>
     </section>
     <aside class="lab-side">
-      <h2 data-i18n="output">输出</h2>
-      <div id="lab-output" class="lab-output" aria-live="polite"></div>
-      <h2><span data-i18n="runHistory">运行记录</span>
-        <button id="lab-runs-clear" type="button" class="mini" data-i18n="clearRuns" hidden>清空记录</button></h2>
-      <div id="lab-runs"></div>
+      <section class="lab-panel" id="lab-output-panel">
+        <div class="lab-panel-head">
+          <button id="lab-output-toggle" type="button" class="lab-panel-toggle" aria-expanded="true" aria-controls="lab-output">
+            <span class="ic lab-panel-chevron" data-icon="chevronDown" aria-hidden="true"></span><span data-i18n="output">输出</span>
+          </button>
+          <button id="lab-clear" type="button" class="lab-panel-action" data-i18n="clearOutput">清空输出</button>
+        </div>
+        <div id="lab-output" class="lab-output" aria-live="polite"></div>
+      </section>
+      <section class="lab-panel" id="lab-runs-panel">
+        <div class="lab-panel-head">
+          <button id="lab-runs-toggle" type="button" class="lab-panel-toggle" aria-expanded="true" aria-controls="lab-runs">
+            <span class="ic lab-panel-chevron" data-icon="chevronDown" aria-hidden="true"></span><span data-i18n="runHistory">运行记录</span>
+          </button>
+          <button id="lab-runs-clear" type="button" class="lab-panel-action" data-i18n="clearRuns" hidden>清空记录</button>
+        </div>
+        <div id="lab-runs"></div>
+      </section>
     </aside>
   </div>
 </main>
