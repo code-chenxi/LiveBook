@@ -1280,6 +1280,10 @@ const LB = typeof document !== "undefined" ? (() => {
       if (title && title.trim()) {
         detail.book.title = title.trim();
         await put("books", detail.book);
+        if (!$("#book-reader").hidden && cur && cur.book.id === detail.book.id) {
+          $("#book-title").textContent = displayTitle(detail.book);
+          document.title = displayTitle(detail.book) + " · LiveBook";
+        }
         await refreshBookDetail();
         renderLibrary();
       }

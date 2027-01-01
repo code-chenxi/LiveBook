@@ -159,7 +159,24 @@ const DocCore = (() => {
     if (/^#\/doc\//.test(h)) return "doc";
     return "library";
   }
-  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind };
+  /* 全局搜索分组：标题命中排前、正文命中排后，每组限量；空组不返回 */
+  function globalSearchGroups(query, sources, limit) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return [];
+    limit = limit || 6;
+    return Object.entries(sources || {}).map(([key, items]) => {
+      const scored = [];
+      for (const it of items || []) {
+        const title = String(it.title || "");
+        const text = String(it.text || "");
+        if (title.toLowerCase().includes(q)) scored.push({ ...it, rank: 0 });
+        else if (text.toLowerCase().includes(q)) scored.push({ ...it, rank: 1 });
+      }
+      scored.sort((a, b) => a.rank - b.rank);
+      return { key, items: scored.slice(0, limit) };
+    }).filter((g) => g.items.length);
+  }
+  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind, globalSearchGroups };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
 /* ---------- 站内弹窗：替代原生 confirm/alert/prompt ----------
@@ -400,9 +417,8 @@ function clearStaleSearch(kind) {
     const el = $(sel);
     if (el && el.value) { el.value = ""; if (dispatch) el.dispatchEvent(new Event("input", { bubbles: true })); }
   };
-  if (kind !== "home" && kind !== "doc") {
-    if ($("#search")?.value) { $("#search").value = ""; query = ""; renderList(); }
-  }
+  /* 全局搜索跨页保留输入，只关结果面板；点结果时已清空 */
+  closeGlobalResults();
   if (kind !== "library") clear("#shelf-search", true);
   if (kind !== "labs") clear("#lab-search", true);
   if (kind !== "book") { clear("#book-search-input", false); clear("#anno-search", true); }
@@ -527,23 +543,144 @@ $("#toc-toggle").addEventListener("click", () => {
   $("#toc-toggle").setAttribute("aria-expanded", open ? "true" : "false");
 });
 
-/* ---------- search ---------- */
+/* ---------- 全局搜索：文档/书籍/导图/实验分组下拉，不跳页 ---------- */
+const GROUP_META = {
+  docs: { label: "searchGroupDocs", icon: "folder" },
+  books: { label: "searchGroupBooks", icon: "library" },
+  maps: { label: "searchGroupMaps", icon: "mindmap" },
+  labs: { label: "searchGroupLabs", icon: "flask" },
+};
+/* 只读已有库：库不存在不创建，避免污染各模块数据库 */
+async function readStore(dbName, store) {
+  try {
+    const names = (await indexedDB.databases()).map((d) => d.name);
+    if (!names.includes(dbName)) return [];
+    return await new Promise((res) => {
+      const req = indexedDB.open(dbName);
+      req.onsuccess = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains(store)) { d.close(); return res([]); }
+        const q = d.transaction(store).objectStore(store).getAll();
+        q.onsuccess = () => { d.close(); res(q.result || []); };
+        q.onerror = () => { d.close(); res([]); };
+      };
+      req.onerror = () => res([]);
+    });
+  } catch (_) { return []; }
+}
+const mapNodeTexts = (root) => {
+  const out = [];
+  const walk = (n) => { if (!n) return; out.push(String(n.text || "")); (n.children || []).forEach(walk); };
+  walk(root);
+  return out;
+};
+let localCache = null, localCacheAt = 0;
+async function globalSources() {
+  if (!localCache || Date.now() - localCacheAt > 5000) {
+    const [books, maps, labs] = await Promise.all([
+      readStore("livebook-library", "books"),
+      readStore("livebook-mindmaps", "maps"),
+      readStore("livebook-labs", "labs"),
+    ]);
+    localCache = {
+      books: books.map((b) => ({
+        title: String(b.title || String(b.fileName || "").replace(/\.pdf$/i, "") || t("untitledBook")),
+        sub: [b.author, b.publisher, b.isbn].filter(Boolean).join(" · "),
+        text: [b.author, b.publisher, b.isbn, b.fileName].filter(Boolean).join(" "),
+        href: "#/book/" + encodeURIComponent(b.id),
+      })),
+      maps: maps.map((m) => ({
+        title: String(m.title || ""),
+        sub: mapNodeTexts(m.root).slice(0, 4).join(" · "),
+        text: mapNodeTexts(m.root).join(" ") + " " + (m.bookTitle || ""),
+        href: "#/mindmap/" + encodeURIComponent(m.id),
+      })),
+      labs: labs.map((l) => ({
+        title: String(l.title || ""),
+        sub: [String(l.lang || "").toUpperCase(), l.bookTitle].filter(Boolean).join(" · "),
+        text: String(l.code || "") + " " + (l.bookTitle || ""),
+        href: "#/lab/" + encodeURIComponent(l.id),
+      })),
+    };
+    localCacheAt = Date.now();
+  }
+  return {
+    docs: docs.map((d) => ({ title: d.title, sub: groupLabel(d.group), text: d.text, href: "#/doc/" + encodeURI(d.path) })),
+    ...localCache,
+  };
+}
+let searchSeq = 0, globalIndex = -1;
+function closeGlobalResults() {
+  $("#global-results").hidden = true;
+  $("#search").setAttribute("aria-expanded", "false");
+  globalIndex = -1;
+}
+async function renderGlobalResults() {
+  const q = $("#search").value.trim();
+  const panel = $("#global-results");
+  if (!q) { closeGlobalResults(); return; }
+  const seq = ++searchSeq;
+  const groups = DocCore.globalSearchGroups(q, await globalSources());
+  if (seq !== searchSeq || $("#search").value.trim() !== q) return; /* 慢结果不覆盖新输入 */
+  const ic = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
+  panel.innerHTML = groups.length ? groups.map((g) => `
+    <div class="global-group">
+      <p class="global-group-title">${ic(GROUP_META[g.key].icon)}<span>${esc(t(GROUP_META[g.key].label))}</span></p>
+      ${g.items.map((it) => {
+        const snip = it.rank && it.text ? searchSnippet(it.text, q, 36) : null;
+        const sub = snip && snip.matched ? snip.text : it.sub;
+        return `<a class="global-item" role="option" href="${esc(it.href)}">
+          <span class="global-item-title">${highlightHtml(it.title, q)}</span>
+          ${sub ? `<span class="global-item-sub">${highlightHtml(sub, q)}</span>` : ""}
+        </a>`;
+      }).join("")}
+    </div>`).join("")
+    : `<p class="global-empty">${esc(t("searchNoResults", q))}</p>`;
+  panel.hidden = false;
+  $("#search").setAttribute("aria-expanded", "true");
+  globalIndex = -1;
+  panel.querySelectorAll(".global-item").forEach((a) => a.addEventListener("click", () => {
+    closeGlobalResults();
+    $("#search").value = ""; query = "";
+    document.body.classList.remove("search-open");
+    $("#mobile-search")?.setAttribute("aria-expanded", "false");
+  }));
+}
+function moveGlobal(delta) {
+  const items = [...document.querySelectorAll("#global-results .global-item")];
+  if (!items.length) return;
+  globalIndex = Math.max(0, Math.min(items.length - 1, globalIndex + delta));
+  items.forEach((a, i) => a.classList.toggle("kbd-active", i === globalIndex));
+  items[globalIndex].scrollIntoView({ block: "nearest" });
+}
+let searchTimer = null;
 $("#search").addEventListener("input", (e) => {
   query = e.target.value;
-  if (location.hash !== "#/docs") location.hash = "#/docs";
-  renderList();
+  if (DocCore.routeKind(location.hash) === "home") renderList(); /* 文档页内仍过滤列表 */
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(renderGlobalResults, 120);
 });
+$("#search").addEventListener("focus", () => { if ($("#search").value.trim()) renderGlobalResults(); });
 $("#search").addEventListener("keydown", (e) => {
-  if (e.key === "ArrowDown") { e.preventDefault(); moveKbd(1); }
-  else if (e.key === "ArrowUp") { e.preventDefault(); moveKbd(-1); }
-  else if (e.key === "Enter" && kbdIndex >= 0) {
-    const row = document.querySelectorAll("#list .doc-row")[kbdIndex];
-    if (row) { e.preventDefault(); row.click(); }
+  if (e.key === "ArrowDown") { e.preventDefault(); moveGlobal(1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); moveGlobal(-1); }
+  else if (e.key === "Enter") {
+    const items = document.querySelectorAll("#global-results .global-item");
+    const target = items[globalIndex] || items[0];
+    if (target) { e.preventDefault(); target.click(); }
   } else if (e.key === "Escape") {
-    e.target.value = "";
-    query = "";
-    renderList();
+    if (!$("#global-results").hidden) closeGlobalResults();
+    else { e.target.value = ""; query = ""; renderList(); }
   }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".search")) closeGlobalResults();
+});
+/* 移动端搜索入口：顶栏图标展开整行搜索框，再点收起 */
+$("#mobile-search")?.addEventListener("click", () => {
+  const open = document.body.classList.toggle("search-open");
+  $("#mobile-search").setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) $("#search").focus(); else closeGlobalResults();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !document.body.classList.contains("detail-open") &&
@@ -551,6 +688,7 @@ document.addEventListener("keydown", (e) => {
       !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) &&
       !document.activeElement.isContentEditable) {
     e.preventDefault();
+    document.body.classList.add("search-open");
     $("#search").focus();
   }
 });
@@ -588,6 +726,7 @@ document.addEventListener("livebook-lang", () => {
   renderStats();
   renderGroups();
   renderList();
+  if (!$("#global-results").hidden) renderGlobalResults();
   if (!$("#home").hidden) document.title = "LiveBook " + t("brandSub");
   else if (!$("#reader").hidden && docMissing) route();
   else if (!$("#reader").hidden && currentDocPath) route(); // 目录/复制按钮文案跟随语言，位置靠记忆恢复
