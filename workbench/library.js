@@ -110,6 +110,73 @@ const LibraryCore = (() => {
     (pages || []).forEach((p, i) => { if (p != null && p <= page) idx = i; });
     return idx;
   }
+  /* 目录层级推断：很多扫描书的 outline 是平铺的（全部同级），层级只写在
+     标题编号里（第1章 / 1.1 / 1.2.1）。推断不出返回 null，回退 outline 原始层级。 */
+  function inferOutlineDepth(title) {
+    const s = String(title || "").trim().replace(/\s+/g, " ");
+    if (!s) return null;
+    if (/^第\s*[\d一二三四五六七八九十百]+\s*[篇部卷章]/.test(s)) return 0;
+    if (/^第\s*[\d一二三四五六七八九十百]+\s*节/.test(s)) return 1;
+    if (/^(前言|序言|序|目录|参考文献|附录|索引|后记|致谢|内容简介|出版说明|版权)/.test(s)) return 0;
+    const num = s.match(/^(\d+(?:\.\d+)+)(?=[\s、.．:：]|$)/) ||
+      s.match(/^([A-Za-z](?:\.\d+)+)(?=[\s、.．:：]|$)/);
+    if (num) return Math.min(4, num[1].split(".").length - 1); /* 1.1→1，1.2.1→2，A.1→1 */
+    if (/^\d{1,2}[\s、.．]\s*\D/.test(s)) return 0; /* 「1 概述」式章标题 */
+    return null;
+  }
+  /* 平铺目录 -> 树：有效层级取 outline 层级与标题推断的较大者
+     （有篇/章嵌套时 outline 更深，平铺时靠编号推断），跳级时钳到父级+1 */
+  function buildOutlineTree(flat) {
+    const nodes = (flat || []).map((it) => {
+      const treeDepth = Math.max(0, it.depth || 0);
+      const inferred = inferOutlineDepth(it.title);
+      return { title: it.title || "", dest: it.dest,
+        depth: inferred == null ? treeDepth : Math.max(treeDepth, inferred),
+        parent: -1, children: [] };
+    });
+    const stack = [];
+    nodes.forEach((node, i) => {
+      while (stack.length && nodes[stack[stack.length - 1]].depth >= node.depth) stack.pop();
+      node.parent = stack.length ? stack[stack.length - 1] : -1;
+      node.depth = node.parent >= 0 ? Math.min(node.depth, nodes[node.parent].depth + 1) : 0;
+      if (node.parent >= 0) nodes[node.parent].children.push(i);
+      stack.push(i);
+    });
+    return nodes;
+  }
+  /* 折叠状态下可见的行（下标数组）：祖先全部展开才可见 */
+  function visibleOutlineRows(nodes, expanded) {
+    const open = expanded instanceof Set ? expanded : new Set(expanded || []);
+    const rows = [];
+    const walk = (i) => {
+      rows.push(i);
+      if (open.has(i)) nodes[i].children.forEach(walk);
+    };
+    (nodes || []).forEach((n, i) => { if (n.parent < 0) walk(i); });
+    return rows;
+  }
+  /* 默认展开到当前章：当前条目的祖先链 + 当前条目本身展开，其余折叠；
+     还没读到第一章时展开第一个有子级的顶层条目 */
+  function defaultOutlineExpanded(nodes, currentIdx) {
+    const open = new Set();
+    if (!nodes || !nodes.length) return open;
+    if (currentIdx == null || currentIdx < 0 || !nodes[currentIdx]) {
+      const first = nodes.findIndex((n) => n.parent < 0 && n.children.length);
+      if (first >= 0) open.add(first);
+      return open;
+    }
+    let i = currentIdx;
+    while (i >= 0) { open.add(i); i = nodes[i].parent; }
+    return open;
+  }
+  /* 翻页后保证当前条目可见：在已有展开状态上补展开祖先链，不收起用户展开的 */
+  function ensureOutlineExpanded(nodes, expanded, currentIdx) {
+    const open = new Set(expanded || []);
+    if (!nodes || currentIdx == null || currentIdx < 0 || !nodes[currentIdx]) return open;
+    let i = currentIdx;
+    while (i >= 0) { open.add(i); i = nodes[i].parent; }
+    return open;
+  }
   /* 配额预估：quota/usage 拿不到时放行（unknown），不误拦 */
   function quotaCheck(usage, quota, incoming) {
     if (quota == null || usage == null) return { ok: true, unknown: true, free: null };
@@ -300,13 +367,105 @@ const LibraryCore = (() => {
   function extractBookMeta(text) {
     return { isbn: extractIsbn(text), publisher: extractPublisher(text) };
   }
+  /* ---------- OCR 文本解析（扫描版版权页兜底，纯逻辑） ----------
+     OCR 常见问题：全角字符、汉字间插空格、ISBN 数字被读成 O/l/I、
+     连字符与空格位置乱。解析时先归一化，ISBN 仍过校验位才收，不编造。 */
+  function normalizeOcrText(text) {
+    return String(text || "")
+      .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+      .replace(/　/g, " ");
+  }
+  const ocrDigit = (c) => /[0-9]/.test(c) ? c : /[OoQ]/.test(c) ? "0" : /[Il|]/.test(c) ? "1" : "";
+  function isValidIsbn10(s) {
+    if (!/^\d{9}[\dX]$/.test(s || "")) return false;
+    let sum = 0;
+    for (let i = 0; i < 10; i++) sum += (10 - i) * (s[i] === "X" ? 10 : Number(s[i]));
+    return sum % 11 === 0;
+  }
+  function extractIsbnOcr(text) {
+    const s = normalizeOcrText(text);
+    const clean = extractIsbn(s);
+    if (clean) return clean;
+    /* 带 ISBN 标签的优先：取标签后一段，把 O/l/I 等误读映射回数字再验校验位 */
+    const labelRe = /I\s*S\s*B\s*N/gi;
+    let m;
+    while ((m = labelRe.exec(s))) {
+      const seg = s.slice(m.index + m[0].length, m.index + m[0].length + 42);
+      let digits = "";
+      for (const c of seg) {
+        const d = ocrDigit(c);
+        if (d) digits += d;
+        else if ((c === "X" || c === "x") && digits.length === 9) digits += "X";
+        if (digits.length >= 13) break;
+      }
+      if (/^97[89]/.test(digits)) {
+        /* 978/979 开头只按 ISBN-13 验，校验位不对就放弃，不截成 ISBN-10 误报 */
+        if (digits.length >= 13 && isValidIsbn13(digits.slice(0, 13)))
+          return digits.slice(0, 13);
+      } else if (digits.length >= 10 && isValidIsbn10(digits.slice(0, 10))) {
+        return digits.slice(0, 10);
+      }
+    }
+    /* 无标签：找数字样长串（含误读字母与分隔符），13 位窗口过校验位才收 */
+    const seqRe = /[0-9OoQIl|][0-9OoQIl|\s-]{11,24}[0-9OoQIl|]/g;
+    while ((m = seqRe.exec(s))) {
+      const digits = [...m[0]].map(ocrDigit).join("");
+      for (let i = 0; i + 13 <= digits.length; i++) {
+        const cand = digits.slice(i, i + 13);
+        if (isValidIsbn13(cand)) return cand;
+      }
+    }
+    return "";
+  }
+  const KNOWN_PUBLISHERS = [
+    "电子工业出版社", "机械工业出版社", "人民邮电出版社", "清华大学出版社",
+    "北京大学出版社", "高等教育出版社", "科学出版社", "中国电力出版社",
+    "北京航空航天大学出版社", "西安电子科技大学出版社", "电子科技大学出版社",
+    "华中科技大学出版社", "浙江大学出版社", "上海交通大学出版社", "南京大学出版社",
+    "武汉大学出版社", "中国人民大学出版社", "北京师范大学出版社", "华东师范大学出版社",
+    "北京理工大学出版社", "哈尔滨工业大学出版社", "同济大学出版社", "东南大学出版社",
+    "天津大学出版社", "大连理工大学出版社", "重庆大学出版社", "中南大学出版社",
+    "湖南大学出版社", "厦门大学出版社", "中山大学出版社", "四川大学出版社",
+    "山东大学出版社", "吉林大学出版社", "东北大学出版社", "中国科学技术大学出版社",
+    "北京邮电大学出版社", "中国人民公安大学出版社", "人民出版社", "人民文学出版社",
+    "商务印书馆", "中华书局", "中信出版社", "生活·读书·新知三联书店", "三联书店",
+    "上海译文出版社", "译林出版社", "湖南文艺出版社", "江苏凤凰文艺出版社",
+    "长江文艺出版社", "作家出版社", "中国青年出版社", "中国建筑工业出版社",
+    "化学工业出版社", "中国石化出版社", "石油工业出版社", "国防工业出版社",
+    "航空工业出版社", "人民交通出版社", "中国铁道出版社", "中国农业出版社",
+    "中国林业出版社", "中国医药科技出版社", "人民卫生出版社", "中国中医药出版社",
+    "法律出版社", "中国法制出版社", "经济科学出版社", "中国财政经济出版社",
+    "企业管理出版社", "群众出版社", "新华出版社", "光明日报出版社",
+    "中国社会科学出版社", "社会科学文献出版社", "中国水利水电出版社",
+    "中国环境出版社", "气象出版社", "测绘出版社", "海洋出版社", "地质出版社",
+  ];
+  function extractPublisherOcr(text) {
+    let s = normalizeOcrText(text);
+    /* 去掉汉字之间的空格（OCR 常把「电子工业出版社」读成带空格），
+       并修正「出版社」几个字的常见误读 */
+    for (let i = 0; i < 4; i++)
+      s = s.replace(/([一-鿿])\s+([一-鿿])/g, "$1$2");
+    s = s.replace(/出版[杜壮扳]/g, "出版社").replace(/出[饭版]社/g, "出版社")
+      .replace(/出版集[闭困团]/g, "出版集团");
+    /* 常见出版社名录：取文本中最先出现的一个（版权页出版者通常最靠前） */
+    let best = "", bestAt = Infinity;
+    for (const name of KNOWN_PUBLISHERS) {
+      const at = s.indexOf(name);
+      if (at >= 0 && at < bestAt) { best = name; bestAt = at; }
+    }
+    if (best) return best;
+    return extractPublisher(s);
+  }
+  function extractBookMetaOcr(text) {
+    return { isbn: extractIsbnOcr(text), publisher: extractPublisherOcr(text) };
+  }
   const COLORS = {
     yellow: { label: "黄", css: "rgba(255,213,79,.45)", rgb: [1, 0.84, 0.31] },
     green: { label: "绿", css: "rgba(129,199,132,.45)", rgb: [0.51, 0.78, 0.52] },
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, extractIsbn, extractPublisher, extractBookMeta, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -555,7 +714,12 @@ const LB = typeof document !== "undefined" ? (() => {
           ${row(t("annotations"), annoText)}
           ${row(t("notes"), noteText)}
         </dl>
-        <button type="button" class="detail-edit-toggle" data-detail-edit>${t("editMeta")}</button>
+        <span class="detail-meta-actions">
+          <button type="button" class="detail-edit-toggle" data-detail-edit>${t("editMeta")}</button>
+          ${(!info.isbn || !info.publisher) ? `<button type="button" class="detail-ocr-btn" data-detail-ocr
+            ${detail.ocrRunning || extracting ? "disabled" : ""}>${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>` : ""}
+        </span>
+        ${(!info.isbn || !info.publisher) ? `<p class="detail-ocr-hint">${t("metaOcrHint")}</p>` : ""}
         <form class="detail-edit" data-detail-edit-form hidden>
           <label>${t("detailIsbn")}<input name="isbn" type="text" value="${esc(info.isbn)}"
             placeholder="${t("isbnPh")}" autocomplete="off"></label>
@@ -573,7 +737,7 @@ const LB = typeof document !== "undefined" ? (() => {
         <button type="button" class="ghost-btn" data-detail-export>${t("exportAnnotatedPdf")}</button>
         <button type="button" class="ghost-btn" data-detail-rename>${t("rename")}</button>
         <button type="button" class="ghost-btn detail-delete" data-detail-delete>${t("delete")}</button>
-        <p class="detail-status" data-detail-status aria-live="polite"></p>
+        <p class="detail-status" data-detail-status aria-live="polite">${esc(detail.statusMsg || "")}</p>
       </div>`;
     bindBookDetail();
     const card = $("#book-detail-card");
@@ -629,11 +793,97 @@ const LB = typeof document !== "undefined" ? (() => {
     detail.extracting = false;
     await refreshBookDetail();
   }
+  function setDetailStatus(msg) {
+    if (detail) detail.statusMsg = msg;
+    const el = $("#book-detail-card").querySelector("[data-detail-status]");
+    if (el) el.textContent = msg;
+  }
+  /* 扫描版 OCR 兜底：手动触发才跑（重活不自动跑）。对前 8 页按版权页
+     候选顺序（2~8 页优先，封面最后）逐页识别：有文字层的页直接解析，
+     无文字层渲染成图走 Tesseract.js；ISBN 过校验位、出版社匹配名录才填，
+     只补空字段，识别不到如实提示手动填，不编造。 */
+  async function runMetaOcr() {
+    if (!detail || detail.ocrRunning) return;
+    const seq = detail.seq;
+    detail.ocrRunning = true;
+    if (detail.info) renderBookDetail(detail.info, detail.noteUpdatedAt);
+    const alive = () => detail && detail.seq === seq;
+    try {
+      const fileRec = await get("files", detail.book.id);
+      if (!fileRec) throw new Error(t("pdfMissing"));
+      const lib = await pdfjs();
+      const doc = await lib.getDocument({ data: await fileRec.blob.arrayBuffer() }).promise;
+      const total = Math.min(8, doc.numPages);
+      const order = [2, 3, 4, 5, 6, 7, 8, 1].filter((p) => p <= total);
+      const found = { isbn: String(detail.book.isbn || "").trim(),
+        publisher: String(detail.book.publisher || "").trim() };
+      const texts = [];
+      const merge = () => {
+        const parsed = C.extractBookMetaOcr(texts.join("\n"));
+        if (!found.isbn && parsed.isbn) found.isbn = parsed.isbn;
+        if (!found.publisher && parsed.publisher) found.publisher = parsed.publisher;
+      };
+      for (const p of order) {
+        if (!alive()) { await doc.destroy().catch(() => {}); return; }
+        if (found.isbn && found.publisher) break;
+        setDetailStatus(t("metaOcrPage", p, total));
+        const page = await doc.getPage(p);
+        const text = C.textItemsToText((await page.getTextContent()).items);
+        if (text.replace(/\s/g, "").length >= 20) {
+          texts.push(text); merge(); continue; /* 有文字层，OCR 同一页不会更好 */
+        }
+        const worker = await getOcrWorker((m) => {
+          if (!alive()) return;
+          if (m.status === "recognizing text")
+            setDetailStatus(t("metaOcrPct", p, Math.round(m.progress * 100)));
+          else if (m.progress != null)
+            setDetailStatus(t("metaOcrPreparing", Math.round(m.progress * 100)));
+        });
+        const base = page.getViewport({ scale: 1 });
+        const scale = Math.min(2.5, 2000 / Math.max(1, base.width));
+        const vp = page.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+        const { data } = await worker.recognize(canvas);
+        texts.push(data.text || "");
+        merge();
+      }
+      await doc.destroy().catch(() => {});
+      if (!alive()) return;
+      let changed = false;
+      if (!String(detail.book.isbn || "").trim() && found.isbn) { detail.book.isbn = found.isbn; changed = true; }
+      if (!String(detail.book.publisher || "").trim() && found.publisher) {
+        detail.book.publisher = found.publisher; changed = true;
+      }
+      if (changed) await put("books", detail.book);
+      detail.ocrRunning = false;
+      await refreshBookDetail();
+      if (!alive()) return;
+      const hasIsbn = !!String(detail.book.isbn || "").trim();
+      const hasPublisher = !!String(detail.book.publisher || "").trim();
+      if (hasIsbn && hasPublisher) setDetailStatus(t("metaOcrDone"));
+      else {
+        setDetailStatus(t(changed ? "metaOcrPartial" : "metaOcrFailed"));
+        /* 没识别全就把编辑表单打开，方便接着手动填 */
+        const form = $("#book-detail-card").querySelector("[data-detail-edit-form]");
+        if (form) {
+          form.hidden = false;
+          (hasIsbn ? form.publisher : form.isbn).focus();
+        }
+      }
+    } catch (e) {
+      if (!alive()) return;
+      detail.ocrRunning = false;
+      if (detail.info) renderBookDetail(detail.info, detail.noteUpdatedAt);
+      setDetailStatus(t("metaOcrError", e.message));
+    }
+  }
   async function openBookDetail(id, trigger) {
     const book = await get("books", id);
     if (!book) return;
     detail = { book, trigger: trigger || null, seq: Date.now() + Math.random(),
-      extracting: false, info: null, noteUpdatedAt: 0 };
+      extracting: false, ocrRunning: false, statusMsg: "", info: null, noteUpdatedAt: 0 };
     const overlay = $("#book-detail");
     overlay.hidden = false;
     document.body.classList.add("detail-open");
@@ -654,10 +904,7 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   function bindBookDetail() {
     const card = $("#book-detail-card");
-    const status = (msg) => {
-      const el = card.querySelector("[data-detail-status]");
-      if (el) el.textContent = msg;
-    };
+    const status = (msg) => setDetailStatus(msg);
     card.querySelector("[data-detail-close]").addEventListener("click", () => closeBookDetail());
     card.querySelector("[data-detail-read]").addEventListener("click", () => closeBookDetail(false));
     card.querySelector("[data-detail-export]").addEventListener("click", async (e) => {
@@ -686,6 +933,8 @@ const LB = typeof document !== "undefined" ? (() => {
       closeBookDetail(false);
       renderLibrary();
     });
+    const ocrBtn = card.querySelector("[data-detail-ocr]");
+    if (ocrBtn) ocrBtn.addEventListener("click", () => runMetaOcr());
     const form = card.querySelector("[data-detail-edit-form]");
     card.querySelector("[data-detail-edit]").addEventListener("click", () => {
       form.hidden = false;
@@ -709,19 +958,36 @@ const LB = typeof document !== "undefined" ? (() => {
     outline: localStorage.getItem("livebook-reader-outline") === "1",
     notes: localStorage.getItem("livebook-reader-notes") === "1",
   };
+  const isMobilePanels = () => window.innerWidth <= 820;
   function applyPanels() {
+    /* 移动端目录/笔记互斥：两个抽屉同时开会叠在一起，只留一个 */
+    if (isMobilePanels() && ui.outline && ui.notes) ui.outline = false;
     $("#outline-panel").hidden = !ui.outline;
     $("#notes-panel").hidden = !ui.notes;
+    const backdrop = $("#reader-backdrop");
+    if (backdrop) backdrop.hidden = !(ui.outline || ui.notes);
     $("#toggle-outline").classList.toggle("active", ui.outline);
     $("#toggle-notes").classList.toggle("active", ui.notes);
     $("#toggle-outline").setAttribute("aria-pressed", ui.outline ? "true" : "false");
     $("#toggle-notes").setAttribute("aria-pressed", ui.notes ? "true" : "false");
+    document.querySelectorAll("[data-panel-tab]").forEach((btn) => {
+      const on = btn.dataset.panelTab === "outline" ? ui.outline : ui.notes;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
     localStorage.setItem("livebook-reader-outline", ui.outline ? "1" : "0");
     localStorage.setItem("livebook-reader-notes", ui.notes ? "1" : "0");
     $("#book-reader").classList.toggle("panel-open", ui.outline || ui.notes);
     if (ui.outline || ui.notes) showControls();
     else scheduleHideControls();
+    if (ui.outline) markOutline(true); /* 打开目录时当前章节滚到可见 */
   }
+  function setPanel(name, open) {
+    ui[name] = open;
+    if (open && isMobilePanels()) ui[name === "outline" ? "notes" : "outline"] = false;
+    applyPanels();
+  }
+  function closePanels() { ui.outline = false; ui.notes = false; applyPanels(); }
 
   /* ---------- 沉浸控制条：点中央/鼠标移顶部浮出，无操作自动隐藏 ---------- */
   let controlsTimer = null, controlsHover = false;
@@ -790,7 +1056,7 @@ const LB = typeof document !== "undefined" ? (() => {
       readMode: localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single",
       rendered: new Map(), textPages: new Map(), observer: null, keepObserver: null,
       generation: 0, renderTokens: new Map(), renderTasks: new Map(),
-      outlinePages: [], outlineMarked: -2 };
+      outlinePages: [], outlineMarked: -2, outlineNodes: null, outlineExpanded: new Set() };
     $("#book-title").textContent = displayTitle(book);
     document.title = displayTitle(book) + " · LiveBook";
     $("#page-total").textContent = doc.numPages;
@@ -830,32 +1096,83 @@ const LB = typeof document !== "undefined" ? (() => {
         } catch (_) { return null; }
       }));
       if (!cur || cur.doc !== doc) return;
-      box.innerHTML = flat.map((it, i) =>
-        `<button type="button" class="outline-item" data-i="${i}" style="padding-left:${8 + it.depth * 14}px"><span class="outline-title">${esc(it.title)}</span>${cur.outlinePages[i] ? `<span class="outline-page">${cur.outlinePages[i]}</span>` : ""}</button>`).join("");
+      /* 建树：outline 平铺时按标题编号推断层级（第1章/1.1/1.2.1），
+         默认只展开到当前章，其余章节折叠 */
+      cur.outlineNodes = C.buildOutlineTree(flat);
       cur.outlineMarked = -2;
-      markOutline();
-      box.querySelectorAll(".outline-item").forEach((btn) =>
-        btn.addEventListener("click", async () => {
-          const dest = flat[+btn.dataset.i].dest;
-          const target = typeof dest === "string" ? await cur.doc.getDestination(dest) : dest;
-          if (target) gotoPage((await cur.doc.getPageIndex(target[0])) + 1);
-          if (window.innerWidth <= 820) { ui.outline = false; applyPanels(); }
-        }));
+      cur.outlineExpanded = C.defaultOutlineExpanded(cur.outlineNodes,
+        C.currentOutlineIndex(cur.outlinePages, cur.page));
+      renderOutlineRows();
+      markOutline(true);
     } catch (_) { box.innerHTML = `<p class="muted">${t("outlineFailed")}</p>`; }
   }
+  /* 目录行渲染：缩进 + 字重/字号分章/节/小节，长标题省略不挤页码，
+     有子级的行带折叠箭头（点箭头只折叠，点标题跳页） */
+  function renderOutlineRows() {
+    const box = $("#outline");
+    if (!cur || !cur.outlineNodes) return;
+    const rows = C.visibleOutlineRows(cur.outlineNodes, cur.outlineExpanded);
+    box.innerHTML = rows.map((i) => {
+      const node = cur.outlineNodes[i];
+      const hasChildren = node.children.length > 0;
+      const open = cur.outlineExpanded.has(i);
+      const toggle = hasChildren
+        ? `<button type="button" class="outline-toggle ${open ? "open" : ""}" data-outline-toggle="${i}"
+            aria-expanded="${open ? "true" : "false"}"
+            aria-label="${esc(t(open ? "collapse" : "expand"))}"><span aria-hidden="true">›</span></button>`
+        : `<span class="outline-toggle-spacer" aria-hidden="true"></span>`;
+      return `<div class="outline-row outline-lvl-${Math.min(node.depth, 3)}" data-i="${i}"
+          style="padding-left:${6 + node.depth * 18}px">
+        ${toggle}
+        <button type="button" class="outline-item" data-outline-goto="${i}" title="${esc(node.title)}">
+          <span class="outline-title">${esc(node.title)}</span>
+          ${cur.outlinePages[i] ? `<span class="outline-page">${cur.outlinePages[i]}</span>` : ""}
+        </button>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-outline-toggle]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const i = +btn.dataset.outlineToggle;
+        if (cur.outlineExpanded.has(i)) cur.outlineExpanded.delete(i);
+        else cur.outlineExpanded.add(i);
+        renderOutlineRows();
+        markOutline();
+        const again = box.querySelector(`[data-outline-toggle="${i}"]`);
+        if (again) again.focus({ preventScroll: true }); /* 重渲染不丢键盘焦点 */
+      }));
+    box.querySelectorAll("[data-outline-goto]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const node = cur.outlineNodes[+btn.dataset.outlineGoto];
+        const dest = node && node.dest;
+        const target = typeof dest === "string" ? await cur.doc.getDestination(dest) : dest;
+        if (target) gotoPage(typeof target[0] === "number" ? target[0] + 1
+          : (await cur.doc.getPageIndex(target[0])) + 1);
+        if (isMobilePanels()) setPanel("outline", false);
+      }));
+  }
 
-  function markOutline() {
-    if (!cur || !cur.outlinePages.length) return;
+  function markOutline(scroll) {
+    if (!cur || !cur.outlinePages || !cur.outlinePages.length || !cur.outlineNodes) return;
     const idx = C.currentOutlineIndex(cur.outlinePages, cur.page);
-    document.querySelectorAll("#outline .outline-item").forEach((el, i) => {
-      el.classList.toggle("current", i === idx);
-      if (i === idx) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
-    });
-    if (idx !== cur.outlineMarked) {
-      cur.outlineMarked = idx;
-      const el = document.querySelectorAll("#outline .outline-item")[idx];
-      if (el && ui.outline) el.scrollIntoView({ block: "nearest" });
+    /* 翻页后当前条目被折叠藏住时补展开祖先链，保证高亮行可见 */
+    if (idx >= 0 && !C.visibleOutlineRows(cur.outlineNodes, cur.outlineExpanded).includes(idx)) {
+      cur.outlineExpanded = C.ensureOutlineExpanded(cur.outlineNodes, cur.outlineExpanded, idx);
+      renderOutlineRows();
     }
+    document.querySelectorAll("#outline .outline-row").forEach((el) => {
+      const on = +el.dataset.i === idx;
+      el.classList.toggle("current", on);
+      const btn = el.querySelector(".outline-item");
+      if (btn) {
+        if (on) btn.setAttribute("aria-current", "true");
+        else btn.removeAttribute("aria-current");
+      }
+    });
+    if (ui.outline && idx >= 0 && (scroll || idx !== cur.outlineMarked)) {
+      const el = document.querySelector(`#outline .outline-row[data-i="${idx}"]`);
+      if (el) el.scrollIntoView({ block: "center" });
+    }
+    cur.outlineMarked = idx;
   }
   function saveProgress() {
     if (!cur) return;
@@ -1218,7 +1535,19 @@ const LB = typeof document !== "undefined" ? (() => {
   }
 
   /* ---------- 提取文字 / OCR ---------- */
-  let ocrWorker = null;
+  let ocrWorker = null, ocrProgressCb = null;
+  /* Tesseract worker 全站共用一个（提取文字与阅读卡 ISBN/出版社识别），
+     进度回调按当前任务切换 */
+  async function getOcrWorker(onProgress) {
+    ocrProgressCb = onProgress || null;
+    if (!ocrWorker) {
+      const Tesseract = await tesseractLib();
+      ocrWorker = await Tesseract.createWorker("chi_sim+eng", 1, {
+        logger: (m) => { if (ocrProgressCb) ocrProgressCb(m); },
+      });
+    }
+    return ocrWorker;
+  }
   async function extractText() {
     if (!cur) return;
     const panel = $("#ocr-panel");
@@ -1235,22 +1564,17 @@ const LB = typeof document !== "undefined" ? (() => {
         return;
       }
       status.textContent = t("ocrNoTextLayer");
-      const Tesseract = await tesseractLib();
-      if (!ocrWorker) {
-        ocrWorker = await Tesseract.createWorker("chi_sim+eng", 1, {
-          logger: (m) => {
-            if (m.status === "recognizing text")
-              status.textContent = t("ocrRecognizing", Math.round(m.progress * 100));
-            else if (m.status && m.progress != null)
-              status.textContent = t("ocrPreparing", m.status, Math.round(m.progress * 100));
-          },
-        });
-      }
+      const worker = await getOcrWorker((m) => {
+        if (m.status === "recognizing text")
+          status.textContent = t("ocrRecognizing", Math.round(m.progress * 100));
+        else if (m.status && m.progress != null)
+          status.textContent = t("ocrPreparing", m.status, Math.round(m.progress * 100));
+      });
       const vp = page.getViewport({ scale: 2.5 });
       const c = document.createElement("canvas");
       c.width = vp.width; c.height = vp.height;
       await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-      const { data } = await ocrWorker.recognize(c);
+      const { data } = await worker.recognize(c);
       out.value = (data.text || "").trim();
       status.textContent = out.value ? t("ocrDone", cur.page) : t("ocrNoResult");
     } catch (e) {
@@ -1380,8 +1704,26 @@ const LB = typeof document !== "undefined" ? (() => {
       showControls();
     });
     pageSlider.addEventListener("change", () => gotoPage(+pageSlider.value));
-    $("#toggle-outline").addEventListener("click", () => { ui.outline = !ui.outline; applyPanels(); });
-    $("#toggle-notes").addEventListener("click", () => { ui.notes = !ui.notes; applyPanels(); });
+    $("#toggle-outline").addEventListener("click", () => setPanel("outline", !ui.outline));
+    $("#toggle-notes").addEventListener("click", () => setPanel("notes", !ui.notes));
+    /* 面板头部：目录/笔记切换（移动端互斥）与关闭；遮罩点击关闭 */
+    document.querySelectorAll("[data-panel-tab]").forEach((btn) =>
+      btn.addEventListener("click", () => setPanel(btn.dataset.panelTab, true)));
+    document.querySelectorAll("[data-close-panels]").forEach((btn) =>
+      btn.addEventListener("click", closePanels));
+    const backdrop = $("#reader-backdrop");
+    if (backdrop) backdrop.addEventListener("click", closePanels);
+    /* 移动端键盘弹起：抽屉高度跟随 visualViewport，输入区不被键盘遮住 */
+    if (window.visualViewport) {
+      const syncVvh = () => document.documentElement.style.setProperty(
+        "--vvh", Math.round(window.visualViewport.height) + "px");
+      window.visualViewport.addEventListener("resize", syncVvh);
+      syncVvh();
+    }
+    $("#notes-panel").addEventListener("focusin", (e) => {
+      if (!isMobilePanels()) return;
+      setTimeout(() => e.target.scrollIntoView({ block: "nearest" }), 250);
+    });
     /* 提取文字在笔记面板里；导出批注版在书架 ⋯ 菜单，阅读页不堆按钮 */
     $("#extract-text").addEventListener("click", extractText);
     const controls = $("#reader-controls");
@@ -1404,14 +1746,14 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#ocr-to-note").addEventListener("click", async () => {
       if (!$("#ocr-text").value.trim()) return;
       await appendToNote($("#ocr-text").value.trim());
-      if (!ui.notes) { ui.notes = true; applyPanels(); }
+      if (!ui.notes) setPanel("notes", true);
       $("#ocr-status").textContent = t("savedToNote");
     });
 
     document.addEventListener("keydown", (e) => {
       if ($("#book-reader").hidden) return;
       if (e.key === "Escape") {
-        if (ui.outline || ui.notes) { ui.outline = false; ui.notes = false; applyPanels(); }
+        if (ui.outline || ui.notes) closePanels();
         $("#anno-pop").hidden = true;
         hideSelectionTools();
         hideControls();
@@ -1703,7 +2045,7 @@ const LB = typeof document !== "undefined" ? (() => {
     document.body.classList.toggle("reading", view === "book");
     if (view !== "library") closeBookDetail(false);
     document.querySelectorAll(".topnav a").forEach((a) => {
-      const on = a.dataset.nav === (view === "library" || view === "book" ? "library" : "docs");
+      const on = a.dataset.nav === "library" && (view === "library" || view === "book");
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -1731,7 +2073,7 @@ const LB = typeof document !== "undefined" ? (() => {
     if (!$("#book-reader").hidden && cur) {
       renderAnnotationList();
       renderNotePreview();
-      renderOutline().catch(() => {});
+      renderOutlineRows(); markOutline();
       const hintSpan = document.querySelector("#scan-hint span");
       if (hintSpan) hintSpan.textContent = t("scanHint");
       const dismissBtn = document.querySelector("[data-dismiss-scan]");
