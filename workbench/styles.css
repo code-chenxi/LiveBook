@@ -1704,3 +1704,31 @@ body {
   .anno-pop .sel-row button { flex: 1; min-height: 42px; border-radius: 11px; }
   @keyframes sheet-in { from { transform: translateY(20px); opacity: .5; } }
 }
+
+/* ============================================================
+   截图高优先修复：背景变量强绑定、编辑器首屏工具栏
+   全站径向渐变 hero 在移动端会渲染成黑底/亮蓝块且压住按钮，
+   成熟产品用干净纯色背景，层级靠卡片与边框。
+   ============================================================ */
+html { background: var(--bg); }
+body { background: var(--bg); background-attachment: scroll; }
+[data-theme="dark"] body { background: var(--bg); background-attachment: scroll; }
+.page { color: var(--text); }
+/* 编辑页页脚不占行压缩画布（桌面+移动） */
+body:has(#map-editor:not([hidden])) .footer,
+body:has(#lab-editor:not([hidden])) .footer { display: none; }
+@media (max-width: 820px) {
+  /* 顶栏留白收紧、底栏图标收小 */
+  .topbar { padding: calc(6px + env(safe-area-inset-top)) 14px 6px; }
+  .tab-emoji { font-size: 20px; }
+  .tabbar a { padding: 4px 0 2px; font-size: 10.5px; }
+  /* 导图编辑：标题必须可见，操作条层级高于一切浮层且在首屏内 */
+  #map-title {
+    display: block; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .map-actions { z-index: 30; }
+  .map-zoom { z-index: 30; }
+  .history-panel { z-index: 31; }
+  #map-editor .reader-toolbar { position: relative; z-index: 20; background: var(--bg); }
+}
