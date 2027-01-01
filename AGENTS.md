@@ -4,9 +4,9 @@
 
 本文件是本仓库的协作与交付契约。任何在本仓库内工作的会话（人或 AI）都必须遵守。
 
-工程结构与技术基线见 `docs/shared/technical-baseline.md`，当前交付进度见 `docs/livebook/progress-report-*.md`。
+现行交付物为纯静态工作台 `workbench/` 与 `docs/livebook/` 下 5 篇设计文档（2027-01-01 审计清理，旧后端时期文档已删，Git 历史可找回）。
 
-**操作细节去 `docs/shared/agent-playbook.md`**：本文只留规则，命令/路径/数值表放该手册并以「见 playbook 第 N 节」指向。**上限 30KB**（`wc -c` ≤ 30720），超限迁细节到 playbook，禁止删规则压字节。
+本文第 8、9 节等后端条款仅作历史参考，现行工作只看第 1–7 节流程与本条。
 
 ## 1. 强制协作流程
 
@@ -64,14 +64,14 @@ Issue 状态必须在开发过程中同步维护，不能只在结束时关闭�
 
 ### 3.1 分支创建方式
 
-分支必须从对应 Issue 上创建，不允许先在本地随意开分支再回头补 Issue。首选 Issue 页面右侧 Development 的「Create a branch」，按第 3 节格式填写分支名，base 选 `main`；无该入口时走 API 建 ref 或本地推送兜底，命令见 playbook 第 1.1 节。
+分支必须从对应 Issue 上创建，不允许先在本地随意开分支再回头补 Issue。首选 Issue 页面右侧 Development 的「Create a branch」，按第 3 节格式填写分支名，base 选 `main`；无该入口时走 API 建 ref 或本地推送兜底，命令属历史条款。
 
 - 两条路径都要在 PR 正文写 `Closes #<Issue编号>`，合并后核对 Issue 是否自动关闭。
 - 一个 Issue 只对应一个分支，一个分支只服务一个 Issue；需同时改动多个 Issue 时必须拆分支。
 
 ### 3.2 隔离工作区（git worktree）
 
-每次开发都必须在独立工作区进行。主工作区（仓库根目录）只承载 `main`，不得在其上切分支改代码。工作区路径固定 `.worktrees/<分支名>`，建删命令见 `docs/shared/agent-playbook.md` 第 1.2 节。
+每次开发都必须在独立工作区进行。主工作区（仓库根目录）只承载 `main`，不得在其上切分支改代码。工作区路径固定 `.worktrees/<分支名>`，建删命令见第 1 节流程。
 
 - 分支必须先按第 3.1 节由 Issue 驱动创建；worktree 只负责检出，不在其中另起无关分支。
 - 提交、构建、验证、开 PR 全部在该 worktree 内执行，主工作区保持 `main` 且干净。
@@ -101,7 +101,7 @@ Issue 状态必须在开发过程中同步维护，不能只在结束时关闭�
 
 - 源文件统一 UTF-8 无 BOM；文本文件统一 LF 换行，由根 `.gitattributes` 的 `text=auto eol=lf` 约束。
 - `.gitattributes` 顺序不可调换：先 `* text=auto eol=lf`，再逐类声明 `binary`。Git 后匹配者覆盖先匹配者，顺序颠倒会让图片等二进制被行尾转换破坏。新增二进制类型（图片、字体、压缩包、jar、dump 等）必须补进 binary 段。
-- 提交前必须执行乱码自查，命中即阻断提交；命令与排除项见 playbook 第 2 节。
+- 提交前必须执行乱码自查，命中即阻断提交；命令与排除项属历史条款。
 - 提交信息不得出现乱码，写完用 `git log -1 --format=%B` 复查；新增文件用 `file -b <path>` 确认含 `UTF-8`。
 - 禁止用单个 `-m` 塞多行内容代替规范格式；应分次传 `-m` 或使用提交信息文件。
 
@@ -124,7 +124,7 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 - 合并前最后一条评论必须是通过结论，明确“无未验证项”，且遗留问题已明确处理方式，否则不得合并。
 - 合并后在 PR 追加合并说明，记录合并提交与对应 Issue 编号。
 
-评审评论格式示例见 `docs/shared/agent-playbook.md` 第 1.3 节。
+评审评论格式示例见第 1 节流程。
 
 ### 6.2 合并方式
 
@@ -145,55 +145,53 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 
 - `README.md`：对外项目介绍。
 - `AGENTS.md`：协作、编码与交付约束（本文）。
-- `docs/shared/agent-playbook.md`：可照抄的操作命令与数值表。
 - `HANDOFF.md`：产品需求与技术方案；`HANDOFF-PLAN.md`：阶段性交付边界。
-- `docs/shared/technical-baseline.md`：版本号、表清单、菜单号段等易过期数值。
-- `docs/livebook/progress-report-*.md`：当前完成度与开放 Issue 清单，是「哪些功能已交付」的唯一依据。
+- GitHub 里程碑与 Issue：当前完成度与开放事项的依据。
 - `prototype/`：高保真原型。
 
 决策变化时同步更新对应文档；不得只在提交信息里描述新方案而让文档保持旧状态。本文只保留**长期有效的规则**，凡会随代码演进而变的数值写入速查表或进度报告，不在本文复制。
 
 ### 7.1 docs 目录组织规则
 
-`docs/` 只分两个顶层分区，新增文档必须归入其中之一，不得在根下直接放文件：`docs/livebook/`（业务设计方案、架构决策、交接）与 `docs/shared/`（通用基建、部署、可观测性与开发流程）。
+`docs/` 只保留 `docs/livebook/` 设计文档，新增文档归入其中，不得在根下直接放文件。
 
-- 每个分区内置 `history/`，只放不再驱动开发的历史类文档（测试报告、完成度评估、代码审查记录、带日期的工作交接、已结束的专项评估、会话导出）；当前仍有效的方案、清册、规划不得放入。
+- 不再驱动开发的历史类文档直接删除（Git 历史可找回），不建 history/ 堆积。
 - 原型与截图等归档资源跟随所属业务放在 `docs/livebook/` 对应子目录，不进 `history/`。
 - 文档内引用一律用仓库相对路径；移动文档后必须修正所有指向旧路径的引用，交付前用 `grep` 自查无失效路径。
 
 ## 8. 实施期基线
 
-本节只固化**结构约束**（目录边界、依赖方向、鉴权边界、双写制度、验证口径）。版本号、表清单、菜单 ID 段、Compose 服务数与 OCR 资源口径等易过期数值集中在 `docs/shared/technical-baseline.md`，不在本节重复。版本、配置键、表结构一律以 `pom.xml`、`package.json`、Compose、SQL 与 `application*.yml` 为准；两者冲突时以代码为准并在同一 PR 回写速查文档。不确定的版本或配置键写“待对应里程碑锁定”，不得凭印象填写。
+本节只固化**结构约束**（目录边界、依赖方向、鉴权边界、双写制度、验证口径）。版本号、表清单、菜单 ID 段、Compose 服务数与 OCR 资源口径等易过期数值集中在 已删除的技术基线文档，不在本节重复。版本、配置键、表结构一律以 `pom.xml`、`package.json`、Compose、SQL 与 `application*.yml` 为准；两者冲突时以代码为准并在同一 PR 回写速查文档。不确定的版本或配置键写“待对应里程碑锁定”，不得凭印象填写。
 
 ### 8.1 项目目录与模块边界
 
-目录树与模块清单见 `docs/shared/technical-baseline.md` 第 1 节。本节只列结构约束：
+目录树与模块清单见 已删除的技术基线文档。本节只列结构约束：
 
 - LiveBook Java 后端只落在 `livebook-modules/livebook-core`，分层为 `controller` / `service` / `mapper` / `domain` / `utils`，接口前缀 `/livebook/**`。
-- Go 后端允许落在根 `livebook-server-go/`；并存兼容约束见 playbook 第 13 节。
-- 模块依赖只允许 `livebook-common-*` 与 `livebook-system`（另引入 PDFBox 读取 PDF 大纲）；不得修改通用框架模块源码，确需改动时单独立 Issue 并在本节登记，已登记的定制（含 #261）记在技术基线第 1 节。
+- Go 后端允许落在根 `livebook-server-go/`；并存兼容约束属历史条款。
+- 模块依赖只允许 `livebook-common-*` 与 `livebook-system`（另引入 PDFBox 读取 PDF 大纲）；不得修改通用框架模块源码，确需改动时单独立 Issue 并在本节登记，已登记的定制（含 #261）记在历史条款。
 - LiveBook 前台账号体系：前台用户是 `sys_user` 中 `user_type = lb_front` 的独立账号池，token 绑定 `sys_client(livebook_front)`，`accessPath = /livebook/front/**`；前台用户不能登录后台，后台账号也不能登录前台。前端令牌存 `Livebook-Front-Token`，与后台 `Admin-Token` 隔离。
 - 业务表只写 `livebook_` 前缀；框架表与业务表的读写边界见第 9 节与 8.6。
 - 前端页面在 `livebook-ui/src/views/` 与 `livebook-ui/src/api/` 下对应目录新增，不复制、不改写上游页面结构。
-- **未合入的功能不得提前写依赖代码。** 未交付清单以 `docs/livebook/progress-report-*.md` 为唯一依据；未合入前不得假定对应路由、菜单、表、接口或服务存在。
+- **未合入的功能不得提前写依赖代码。** 未交付清单以 GitHub 里程碑与 Issue 为唯一依据；未合入前不得假定对应路由、菜单、表、接口或服务存在。
 - 构建产物统一进 `target-maven/` 与 `livebook-ui/dist/`，均不入库。
 
 ### 8.2 livebook-ui 上游基线、本地定制点与升级规则
 
-上游基线为 RuoYi-Vue-Plus 6.0.0 官方 plus-ui，本仓包名 `livebook-ui`。本地定制点只有 `src/views/livebook/`、`src/api/livebook/` 与 `.env.*`、`vite.config.ts`，明细与重放步骤见 `docs/shared/agent-playbook.md` 第 6 节。
+上游基线为 RuoYi-Vue-Plus 6.0.0 官方 plus-ui，本仓包名 `livebook-ui`。本地定制点只有 `src/views/livebook/`、`src/api/livebook/` 与 `.env.*`、`vite.config.ts`，明细与重放步骤见第 1 节流程。
 
 - 升级单独立 Issue，不与业务改动同 PR；在隔离工作区执行，base 为最新 main。
 - 升级前导出本地定制清单，只重放清单，不整目录覆盖。
 - 升级后必须通过 `pnpm install`、`pnpm lint`、`pnpm test`、`pnpm build:prod`、`pnpm test:e2e`，并人工走通登录、后台与前台关键页。
-- 新增或升级依赖在 PR 说明用途与影响，并回写技术基线版本号；`dist/`、`node_modules/` 不入库。
+- 新增或升级依赖在 PR 说明用途与影响，并回写本文；`dist/`、`node_modules/` 不入库。
 
 ### 8.3 Sa-Token 基线与升级验证清单
 
-- 基线版本与导入方式见 `docs/shared/technical-baseline.md` 第 1 节。`HANDOFF.md` 中的 Sa-Token-Go v0.2.3 属已废弃的 Go 方案，不再作为基线。
+- 基线版本与导入方式见 已删除的技术基线文档。`HANDOFF.md` 中的 Sa-Token-Go v0.2.3 属已废弃的 Go 方案，不再作为基线。
 - 运行配置：`token-name: Authorization`、`is-concurrent: true`、`is-share: false`、`jwt-secret-key`；会话与权限缓存落 Redis（本地 `database 6`，见 8.5）。`application-prod.yml` 未覆盖这些项，生产沿用同一份配置。
 - 鉴权边界：`/livebook/**` 不在 `security.excludes` 白名单内，需登录并按 `livebook:*` 权限串校验；前台注册/登录两个方法用 `@SaIgnore` 放行，前台 token 由 client `accessPath=/livebook/front/**` 限定只能访问前台接口；自助写入在 `/livebook/front/space/**` 等本人数据入口逐项校验归属，后台权限不得直接借给前台。新增公开接口必须单独评审并在白名单中显式声明，不得用通配前缀放开业务接口。
 - 密钥：`jwt-secret-key` 目前仍是 `application.yml` 内联值；外置为环境变量或轮换密钥必须单独立 Issue，不能在业务 PR 内顺手改。
-- 1.x 内部升级与后续大版本升级都必须逐项执行验证清单，检查项与通过标准见 `docs/shared/agent-playbook.md` 第 5 节。
+- 1.x 内部升级与后续大版本升级都必须逐项执行验证清单，检查项与通过标准见第 1 节流程。
 
 ### 8.4 OCR 能力（第三方接口）
 
@@ -204,7 +202,7 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 
 ### 8.4.1 代码执行器
 
-- 状态：`runner/` 与六类执行器已交付（#66/#67，见基线 6.1、playbook 12 节），运行写 `livebook_cell_run`，权限 `livebook:cell:run`。
+- 状态：`runner/` 与六类执行器已交付（#66/#67，属历史条款），运行写 `livebook_cell_run`，权限 `livebook:cell:run`。
 - 约束：runner 挂 `docker.sock`（等价 root，仅内网）；后端须 HTTP/1.1；`/livebook/cell/**` 须在 XSS 排除内，否则代码里的 `<...>` 会被清洗。
 
 ### 8.5 环境变量与 Compose 同步规则
@@ -219,7 +217,7 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 - 镜像 tag 变更必须同时改两套 Compose 与两份 README；`livebook/*` 镜像保持 `6.0.0`。
 - 两套 Compose 不得同机同时启动；不得用 `docker run` 绕过 Compose 创建同名服务。
 
-两套 Compose 分工固定，不得混用；服务数与端口分配见技术基线第 5 节，细节见 `docs/shared/agent-playbook.md` 第 9 节。容器与镜像名统一 `livebook-*`；本地命名卷沿用 `chenxi_*` 历史名（承载真实数据，改名会让 compose 建空卷），未经迁移 Issue 不得改动。
+两套 Compose 分工固定，不得混用；服务数与端口分配见历史条款，细节见第 1 节流程。容器与镜像名统一 `livebook-*`；本地命名卷沿用 `chenxi_*` 历史名（承载真实数据，改名会让 compose 建空卷），未经迁移 Issue 不得改动。
 ### 8.6 PostgreSQL、Redis 与 MinIO 数据边界
 
 - **PostgreSQL（单库 `livebook`）**：框架表与 LiveBook `livebook_*`，唯一业务事实来源，不可重建，只能靠 dump 恢复。
@@ -237,8 +235,8 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 制度条文见第 9.5 节。一次结构变更 = 同一 PR 内：`schema.sql` 改成最终形态 + `migration.sql` 末尾追加 `-- vN YYYY-MM-DD 目的` 幂等块 + 实体、Mapper、菜单种子同步。
 
 - 幂等写法：建表与索引用 `IF NOT EXISTS`，菜单与授权用 `ON CONFLICT DO NOTHING`，字段增改先判断存在性；整个 migration 文件必须可重复执行。
-- 菜单 ID 段位见技术基线第 4 节，新增菜单在同段内顺延。
-- 验证必须在独立验证库进行，步骤、空库定义与注释自查语句见 playbook 第 3 节。
+- 菜单 ID 段位见历史条款，新增菜单在同段内顺延。
+- 验证必须在独立验证库进行，步骤、空库定义与注释自查语句属历史条款。
 
 ### 8.8 秘密文件与备份文件保护
 
@@ -260,7 +258,7 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 ### 8.10 真实构建、API 与浏览器验证
 
 - 文档改动：第 5 节编码自查 + 引用路径 `grep` 无失效 + 标题层级与表格列数自查。
-- 后端改动：编译、模块级编译、单元测试，命令见 `docs/shared/agent-playbook.md` 第 4 节；**后端改动必须重建镜像再验证**，`docker compose up -d` 不会加载新 jar。
+- 后端改动：编译、模块级编译、单元测试；**后端改动必须重建镜像再验证**，`docker compose up -d` 不会加载新 jar。
 - 前端改动：`pnpm install`、`pnpm lint`、`pnpm test`、`pnpm build:prod`；页面改动另跑 `pnpm test:e2e`。
 - API 验证：用真实 HTTP 调用并记录 URL、状态码与关键字段；不得用单元测试或 Mock 代替接口联调。
 - 浏览器验证：涉及页面与交互的改动必须在真实浏览器走通主路径、空态与异常态，截图放 `.ai-out/`。
@@ -269,14 +267,14 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 
 ### 8.11 并行开发与验证隔离
 
-多个 Issue 可同时开发，共享资源必须隔离，各资源的隔离方式见 `docs/shared/agent-playbook.md` 第 9.1 节。需要建表或跑迁移时一律用独立验证库，不得在共享库 `livebook` 上执行 DDL、迁移或清表；端口、Redis 库序号、MinIO 前缀不得与共享环境重叠。只读操作可共用共享环境，任何写操作按隔离规则执行。
+多个 Issue 可同时开发，共享资源必须隔离，各资源的隔离方式见第 1 节流程。需要建表或跑迁移时一律用独立验证库，不得在共享库 `livebook` 上执行 DDL、迁移或清表；端口、Redis 库序号、MinIO 前缀不得与共享环境重叠。只读操作可共用共享环境，任何写操作按隔离规则执行。
 
 
 ## 9. 数据库规范
 
 ### 9.1 表名统一 livebook_ 前缀
 
-业务表一律 `livebook_<业务名词>`，全小写下划线，名词用单数。框架表（`sys_*`、`flow_*`、`sai_*`、`qrtz_*`）由上游脚本创建与变更，禁止手写同名表。业务表分组见 `docs/shared/technical-baseline.md` 第 3 节。
+业务表一律 `livebook_<业务名词>`，全小写下划线，名词用单数。框架表（`sys_*`、`flow_*`、`sai_*`、`qrtz_*`）由上游脚本创建与变更，禁止手写同名表。业务表分组见 已删除的技术基线文档。
 
 - 主键统一 `bigint PRIMARY KEY`，雪花 ID，由 MyBatis-Plus 生成。
 - 账号、角色、权限、菜单复用框架 `sys_user` / `sys_role` / `sys_menu`，不重复建同名表。
@@ -290,7 +288,7 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 - 每张表必须有 `COMMENT ON TABLE`。
 - 每个字段必须有 `COMMENT ON COLUMN`，说明业务含义而非复述字段名。
 - 枚举型字段注释必须列出全部取值及含义；新增字段或修改语义时同步更新注释。
-- 交付前必须跑注释完整性自查，结果为空（语句见 `docs/shared/agent-playbook.md` 第 3.2 节）。
+- 交付前必须跑注释完整性自查，结果为空（语句见第 1 节流程）。
 
 ### 9.3 索引按访问路径建，不追求数量
 
@@ -348,7 +346,7 @@ PR 必须包含：关联 Issue 编号（正文**末尾**单独一行 `Closes #<�
 
 #### 11.1.1 域名 DNS 污染时的 git 访问兜底
 
-部分网络对 `github.com` 做 DNS 污染，表现为 `git fetch/pull` 报 `Connection was reset` 或 `Could not connect to server`，而 `api.github.com`、`codeload.github.com` 正常。判定方法与单次解析覆盖命令见 `docs/shared/agent-playbook.md` 第 8 节。
+部分网络对 `github.com` 做 DNS 污染，表现为 `git fetch/pull` 报 `Connection was reset` 或 `Could not connect to server`，而 `api.github.com`、`codeload.github.com` 正常。判定方法与单次解析覆盖命令见第 1 节流程。
 
 - 只允许作为单次命令的 `-c` 参数，**不得写入**仓库/全局 `git config`、远端 URL 或脚本。
 - IP 会变化，失效时重新探测，不硬编码为长期常量。
