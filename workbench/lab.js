@@ -76,6 +76,285 @@ const LabCore = (() => {
       "SELECT title, pages FROM books ORDER BY pages DESC;",
     ].join("\n"),
   };
+
+  /* Notion 式实验模板：新建时可选，选了就以模板标题与代码建实验。
+     每套模板自带中英标题/说明/代码（同 SAMPLES 先例），代码都能直接运行、反复运行。 */
+  const TEMPLATES = [
+    { id: "js-array", lang: "js",
+      zh: { title: "JS 数组方法速练", desc: "map / filter / reduce / sort 一套练完", code: [
+        "// 数组方法速练：改数字再运行，看输出怎么变",
+        "const scores = [88, 59, 92, 73, 100, 64];",
+        "console.log(\"及格的\", scores.filter((n) => n >= 60));",
+        "console.log(\"加 5 分\", scores.map((n) => Math.min(100, n + 5)));",
+        "console.log(\"平均分\", scores.reduce((a, b) => a + b, 0) / scores.length);",
+        "console.log(\"从高到低\", [...scores].sort((a, b) => b - a));",
+        "console.log(\"最高分\", Math.max(...scores));",
+      ].join("\n") },
+      en: { title: "JS array methods drill", desc: "map / filter / reduce / sort in one go", code: [
+        "// Array methods drill: tweak the numbers and run again",
+        "const scores = [88, 59, 92, 73, 100, 64];",
+        "console.log(\"passing\", scores.filter((n) => n >= 60));",
+        "console.log(\"plus 5\", scores.map((n) => Math.min(100, n + 5)));",
+        "console.log(\"average\", scores.reduce((a, b) => a + b, 0) / scores.length);",
+        "console.log(\"high to low\", [...scores].sort((a, b) => b - a));",
+        "console.log(\"best\", Math.max(...scores));",
+      ].join("\n") } },
+    { id: "js-json", lang: "js",
+      zh: { title: "JS 对象与 JSON", desc: "解构、展开、JSON 互转与深拷贝", code: [
+        "// 对象与 JSON：接口数据处理最常用的几招",
+        "const book = { title: \"算法导论\", pages: 1312, tags: [\"算法\", \"教材\"] };",
+        "const { title, pages } = book;",
+        "console.log(title, pages + \" 页\");",
+        "const updated = { ...book, pages: 1400, read: true };",
+        "console.log(\"更新后\", updated);",
+        "const text = JSON.stringify(updated);",
+        "console.log(\"JSON 字符串\", text);",
+        "console.log(\"解析回来\", JSON.parse(text).tags);",
+      ].join("\n") },
+      en: { title: "JS objects & JSON", desc: "Destructuring, spread, JSON round-trip", code: [
+        "// Objects & JSON: the moves you use on API data every day",
+        "const book = { title: \"Algorithms\", pages: 1312, tags: [\"algo\", \"textbook\"] };",
+        "const { title, pages } = book;",
+        "console.log(title, pages + \" pages\");",
+        "const updated = { ...book, pages: 1400, read: true };",
+        "console.log(\"updated\", updated);",
+        "const text = JSON.stringify(updated);",
+        "console.log(\"JSON string\", text);",
+        "console.log(\"parsed back\", JSON.parse(text).tags);",
+      ].join("\n") } },
+    { id: "js-async", lang: "js",
+      zh: { title: "JS 异步与 Promise", desc: "async/await、延时、并发等待", code: [
+        "// 异步：await 等一件事做完，Promise.all 一起等几件",
+        "const wait = (ms, value) => new Promise((r) => setTimeout(() => r(value), ms));",
+        "console.log(\"开始\");",
+        "const one = await wait(300, \"第一件完成\");",
+        "console.log(one);",
+        "const both = await Promise.all([wait(200, \"A\"), wait(100, \"B\")]);",
+        "console.log(\"并发结果（顺序不变）\", both);",
+        "console.log(\"全部完成\");",
+      ].join("\n") },
+      en: { title: "JS async & Promise", desc: "async/await, delays, waiting in parallel", code: [
+        "// Async: await one thing, Promise.all waits for several",
+        "const wait = (ms, value) => new Promise((r) => setTimeout(() => r(value), ms));",
+        "console.log(\"start\");",
+        "const one = await wait(300, \"first done\");",
+        "console.log(one);",
+        "const both = await Promise.all([wait(200, \"A\"), wait(100, \"B\")]);",
+        "console.log(\"parallel result (order kept)\", both);",
+        "console.log(\"all done\");",
+      ].join("\n") } },
+    { id: "python-data", lang: "python",
+      zh: { title: "Python 数据处理", desc: "列表套字典：筛选、分组、求和", code: [
+        "# 数据处理：把一堆记录筛一筛、分组算一算",
+        "orders = [",
+        "    {\"item\": \"书\", \"price\": 59, \"count\": 2},",
+        "    {\"item\": \"笔\", \"price\": 5, \"count\": 10},",
+        "    {\"item\": \"书\", \"price\": 89, \"count\": 1},",
+        "    {\"item\": \"本子\", \"price\": 12, \"count\": 3},",
+        "]",
+        "total = sum(o[\"price\"] * o[\"count\"] for o in orders)",
+        "print(\"总金额\", total)",
+        "by_item = {}",
+        "for o in orders:",
+        "    by_item[o[\"item\"]] = by_item.get(o[\"item\"], 0) + o[\"price\"] * o[\"count\"]",
+        "for item, amount in sorted(by_item.items(), key=lambda x: -x[1]):",
+        "    print(item, amount)",
+        "print(\"单价超过 20 的\", [o[\"item\"] for o in orders if o[\"price\"] > 20])",
+      ].join("\n") },
+      en: { title: "Python data processing", desc: "List of dicts: filter, group, sum", code: [
+        "# Data processing: filter records, group them, add them up",
+        "orders = [",
+        "    {\"item\": \"book\", \"price\": 59, \"count\": 2},",
+        "    {\"item\": \"pen\", \"price\": 5, \"count\": 10},",
+        "    {\"item\": \"book\", \"price\": 89, \"count\": 1},",
+        "    {\"item\": \"notebook\", \"price\": 12, \"count\": 3},",
+        "]",
+        "total = sum(o[\"price\"] * o[\"count\"] for o in orders)",
+        "print(\"total\", total)",
+        "by_item = {}",
+        "for o in orders:",
+        "    by_item[o[\"item\"]] = by_item.get(o[\"item\"], 0) + o[\"price\"] * o[\"count\"]",
+        "for item, amount in sorted(by_item.items(), key=lambda x: -x[1]):",
+        "    print(item, amount)",
+        "print(\"priced over 20\", [o[\"item\"] for o in orders if o[\"price\"] > 20])",
+      ].join("\n") } },
+    { id: "python-text", lang: "python",
+      zh: { title: "Python 文本统计", desc: "词频、去重、格式化输出", code: [
+        "# 文本统计：数一数每个词出现几次",
+        "from collections import Counter",
+        "",
+        "text = \"code read code write read test code read\"",
+        "words = text.split()",
+        "counts = Counter(words)",
+        "print(\"总词数\", len(words), \"不重复\", len(counts))",
+        "for word, n in counts.most_common(3):",
+        "    print(f\"{word}: {n} 次\")",
+        "print(\"按字母排序\", sorted(counts))",
+      ].join("\n") },
+      en: { title: "Python text stats", desc: "Word counts, dedupe, formatted output", code: [
+        "# Text stats: count how often each word appears",
+        "from collections import Counter",
+        "",
+        "text = \"code read code write read test code read\"",
+        "words = text.split()",
+        "counts = Counter(words)",
+        "print(\"words\", len(words), \"unique\", len(counts))",
+        "for word, n in counts.most_common(3):",
+        "    print(f\"{word}: {n} times\")",
+        "print(\"alphabetical\", sorted(counts))",
+      ].join("\n") } },
+    { id: "python-func", lang: "python",
+      zh: { title: "Python 函数与推导式", desc: "定义函数、列表推导、默认值", code: [
+        "# 函数与推导式：把重复逻辑收成一个函数",
+        "def grade(score, passing=60):",
+        "    if score >= 90:",
+        "        return \"优秀\"",
+        "    return \"及格\" if score >= passing else \"不及格\"",
+        "",
+        "scores = [88, 59, 92, 73, 100, 64]",
+        "for s in scores:",
+        "    print(s, grade(s))",
+        "print(\"及格的平方\", [s * s for s in scores if s >= 60])",
+        "print(\"分数到等级\", {s: grade(s) for s in scores})",
+      ].join("\n") },
+      en: { title: "Python functions & comprehensions", desc: "Functions, list comprehensions, defaults", code: [
+        "# Functions & comprehensions: fold repeated logic into one function",
+        "def grade(score, passing=60):",
+        "    if score >= 90:",
+        "        return \"excellent\"",
+        "    return \"pass\" if score >= passing else \"fail\"",
+        "",
+        "scores = [88, 59, 92, 73, 100, 64]",
+        "for s in scores:",
+        "    print(s, grade(s))",
+        "print(\"squares of passing\", [s * s for s in scores if s >= 60])",
+        "print(\"score to grade\", {s: grade(s) for s in scores})",
+      ].join("\n") } },
+    { id: "sql-query", lang: "sql",
+      zh: { title: "SQL 查询入门", desc: "建表、插入、条件查询与排序", code: [
+        "-- 查询入门：反复运行不会重复插入（先删旧表）",
+        "DROP TABLE IF EXISTS books;",
+        "CREATE TABLE books (",
+        "  id INTEGER PRIMARY KEY,",
+        "  title TEXT NOT NULL,",
+        "  pages INTEGER,",
+        "  year INTEGER",
+        ");",
+        "INSERT INTO books (title, pages, year) VALUES",
+        "  ('深入理解计算机系统', 702, 2016),",
+        "  ('算法导论', 1312, 2022),",
+        "  ('代码大全', 960, 2006);",
+        "SELECT title AS 书名, pages AS 页数 FROM books",
+        "WHERE pages > 800 ORDER BY pages DESC;",
+      ].join("\n") },
+      en: { title: "SQL query basics", desc: "Create, insert, filter and sort", code: [
+        "-- Query basics: safe to re-run (old table dropped first)",
+        "DROP TABLE IF EXISTS books;",
+        "CREATE TABLE books (",
+        "  id INTEGER PRIMARY KEY,",
+        "  title TEXT NOT NULL,",
+        "  pages INTEGER,",
+        "  year INTEGER",
+        ");",
+        "INSERT INTO books (title, pages, year) VALUES",
+        "  ('Computer Systems', 702, 2016),",
+        "  ('Introduction to Algorithms', 1312, 2022),",
+        "  ('Code Complete', 960, 2006);",
+        "SELECT title, pages FROM books",
+        "WHERE pages > 800 ORDER BY pages DESC;",
+      ].join("\n") } },
+    { id: "sql-group", lang: "sql",
+      zh: { title: "SQL 分组统计", desc: "GROUP BY、聚合函数、HAVING", code: [
+        "-- 分组统计：每个分类有多少本、平均多少页",
+        "DROP TABLE IF EXISTS books;",
+        "CREATE TABLE books (title TEXT, category TEXT, pages INTEGER);",
+        "INSERT INTO books VALUES",
+        "  ('算法导论', '计算机', 1312),",
+        "  ('深入理解计算机系统', '计算机', 702),",
+        "  ('三体', '小说', 302),",
+        "  ('活着', '小说', 191),",
+        "  ('时间简史', '科普', 256);",
+        "SELECT category AS 分类, COUNT(*) AS 本数,",
+        "       ROUND(AVG(pages)) AS 平均页数, SUM(pages) AS 总页数",
+        "FROM books GROUP BY category",
+        "HAVING COUNT(*) >= 2 ORDER BY 总页数 DESC;",
+      ].join("\n") },
+      en: { title: "SQL group & aggregate", desc: "GROUP BY, aggregates, HAVING", code: [
+        "-- Group & aggregate: count and average pages per category",
+        "DROP TABLE IF EXISTS books;",
+        "CREATE TABLE books (title TEXT, category TEXT, pages INTEGER);",
+        "INSERT INTO books VALUES",
+        "  ('Algorithms', 'computing', 1312),",
+        "  ('Computer Systems', 'computing', 702),",
+        "  ('Three-Body', 'fiction', 302),",
+        "  ('To Live', 'fiction', 191),",
+        "  ('A Brief History of Time', 'science', 256);",
+        "SELECT category, COUNT(*) AS books,",
+        "       ROUND(AVG(pages)) AS avg_pages, SUM(pages) AS total_pages",
+        "FROM books GROUP BY category",
+        "HAVING COUNT(*) >= 2 ORDER BY total_pages DESC;",
+      ].join("\n") } },
+    { id: "sql-join", lang: "sql",
+      zh: { title: "SQL 多表连接", desc: "两张表 JOIN 查借阅记录", code: [
+        "-- 多表连接：书和借阅记录分两张表存，查询时拼起来",
+        "DROP TABLE IF EXISTS loans;",
+        "DROP TABLE IF EXISTS books;",
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT);",
+        "CREATE TABLE loans (book_id INTEGER, borrower TEXT, days INTEGER);",
+        "INSERT INTO books VALUES (1, '算法导论'), (2, '三体'), (3, '活着');",
+        "INSERT INTO loans VALUES (1, '小明', 14), (2, '小红', 7), (1, '小刚', 21);",
+        "SELECT b.title AS 书名, l.borrower AS 借阅人, l.days AS 天数",
+        "FROM loans l JOIN books b ON b.id = l.book_id",
+        "ORDER BY l.days DESC;",
+      ].join("\n") },
+      en: { title: "SQL joins", desc: "JOIN two tables for loan records", code: [
+        "-- Joins: books and loans in two tables, stitched at query time",
+        "DROP TABLE IF EXISTS loans;",
+        "DROP TABLE IF EXISTS books;",
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT);",
+        "CREATE TABLE loans (book_id INTEGER, borrower TEXT, days INTEGER);",
+        "INSERT INTO books VALUES (1, 'Algorithms'), (2, 'Three-Body'), (3, 'To Live');",
+        "INSERT INTO loans VALUES (1, 'Ming', 14), (2, 'Hong', 7), (1, 'Gang', 21);",
+        "SELECT b.title, l.borrower, l.days",
+        "FROM loans l JOIN books b ON b.id = l.book_id",
+        "ORDER BY l.days DESC;",
+      ].join("\n") } },
+  ];
+  const templateById = (id) => TEMPLATES.find((x) => x.id === id) || null;
+  /* 空白实验的起始代码：只有一行注释，示例在菜单「填充示例」里 */
+  const BLANK_CODE = {
+    js: "// 在这里写 JavaScript，点「运行」执行\n",
+    python: "# 在这里写 Python，点「运行」执行\n",
+    sql: "-- 在这里写 SQL，点「运行」执行\n",
+  };
+  const BLANK_CODE_EN = {
+    js: "// Write JavaScript here, press Run\n",
+    python: "# Write Python here, press Run\n",
+    sql: "-- Write SQL here, press Run\n",
+  };
+  /* 置顶排前，其余按最近更新；旧数据无 pinned 字段按未置顶 */
+  const sortLabs = (labs) => labs.slice().sort((a, b) =>
+    (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+  /* 复制实验：代码/语言/关联书籍/SQL 库一并复制（库字节深拷贝），
+     运行记录不复制，副本不置顶，标题加后缀 */
+  function duplicateLab(lab, newId, now, suffix) {
+    const bytes = dbBytesToUint8(lab.dbBytes);
+    return {
+      id: newId,
+      title: String(lab.title || "") + (suffix || ""),
+      lang: lab.lang,
+      code: lab.code || "",
+      bookId: lab.bookId || "",
+      bookTitle: lab.bookTitle || "",
+      dbBytes: bytes ? new Uint8Array(bytes) : null,
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  const FILE_TABS = { js: "main.js", python: "main.py", sql: "main.sql" };
+  const fileTabName = (lang) => FILE_TABS[lang] || "main.txt";
+
   const DEFAULT_LABELS = { functionLabel: "[函数 {a}]", anonymous: "匿名",
     errorPrefix: "错误：", workerFailed: "Worker 执行失败",
     timeoutMsg: "运行超过 {a} 秒，已终止（可能是死循环）",
@@ -314,7 +593,7 @@ const LabCore = (() => {
   const pruneRuns = (runs, keep) =>
     runs.slice().sort((a, b) => b.at - a.at).slice(keep || 30);
 
-  return { LANGS, SAMPLES, SAMPLES_EN, DEFAULT_LABELS, LIMITS, formatValue, jsWorkerSource, runJs, runSql, isLang, langInfo, pruneRuns, createLineLimiter, sqlValueText, truncateSqlResults, makeSaveSnapshot, dbBytesToUint8, sqlChangeStamp, highlight, editorHeight, codePreview };
+  return { LANGS, SAMPLES, SAMPLES_EN, TEMPLATES, templateById, BLANK_CODE, BLANK_CODE_EN, sortLabs, duplicateLab, fileTabName, DEFAULT_LABELS, LIMITS, formatValue, jsWorkerSource, runJs, runSql, isLang, langInfo, pruneRuns, createLineLimiter, sqlValueText, truncateSqlResults, makeSaveSnapshot, dbBytesToUint8, sqlChangeStamp, highlight, editorHeight, codePreview };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LabCore;
 
@@ -427,18 +706,36 @@ if (typeof document !== "undefined") (() => {
         ? `<span class="lab-preview" aria-hidden="true"><code>${C.highlight(pv.lines.join("\n"), C.isLang(l.lang) ? l.lang : "js").trimEnd()}</code><span class="lab-preview-meta">${esc(t("codeLines", pv.total))}</span></span>`
         : "";
       return `
-      <article class="map-card lab-card">
+      <article class="map-card lab-card${l.pinned ? " is-pinned" : ""}">
         <a class="map-card-main" href="#/lab/${l.id}">
-          <span class="map-card-title"><span class="lab-badge lab-${C.isLang(l.lang) ? l.lang : "unknown"}">${esc(info.badge)}</span>${esc(l.title)}</span>
+          <span class="map-card-title"><span class="lab-badge lab-${C.isLang(l.lang) ? l.lang : "unknown"}">${esc(info.badge)}</span>${esc(l.title)}${l.pinned ? `<span class="lab-pin-badge">${ic("pin")}${esc(t("pinnedLab"))}</span>` : ""}</span>
           <span class="map-card-meta">${esc(info.unknown ? t("unknownLang", info.label) : info.label)}${l.bookTitle ? " · " + esc(quoteBook(l.bookTitle)) : ""} · ${esc(t("updatedAt", fmtTime(l.updatedAt)))}</span>
           ${preview}
         </a>
         <div class="map-card-actions">
+          <button type="button" class="mini" data-pin="${l.id}" aria-pressed="${l.pinned ? "true" : "false"}">${l.pinned ? t("unpinLab") : t("pinLab")}</button>
+          <button type="button" class="mini" data-dup="${l.id}">${t("duplicateLab")}</button>
           <button type="button" class="mini" data-rename="${l.id}">${t("rename")}</button>
           <button type="button" class="mini danger" data-del="${l.id}">${t("delete")}</button>
         </div>
       </article>`;
     }).join("");
+    $("#lab-grid").querySelectorAll("[data-pin]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const lab = labs.find((x) => x.id === b.dataset.pin);
+        lab.pinned = !lab.pinned;
+        await put("labs", lab);
+        showToastMsg(t(lab.pinned ? "labPinnedToast" : "labUnpinnedToast"));
+        renderList();
+      }));
+    $("#lab-grid").querySelectorAll("[data-dup]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const lab = labs.find((x) => x.id === b.dataset.dup);
+        const copy = C.duplicateLab(lab, uid(), Date.now(), t("labCopySuffix"));
+        await put("labs", copy);
+        showToastMsg(t("labDuplicated", copy.title));
+        renderList();
+      }));
     $("#lab-grid").querySelectorAll("[data-rename]").forEach((b) =>
       b.addEventListener("click", async () => {
         const lab = labs.find((x) => x.id === b.dataset.rename);
@@ -457,7 +754,7 @@ if (typeof document !== "undefined") (() => {
       }));
   }
   async function renderList() {
-    labsCache = (await getAll("labs")).sort((a, b) => b.updatedAt - a.updatedAt);
+    labsCache = C.sortLabs(await getAll("labs"));
     renderLabGrid();
   }
 
@@ -495,6 +792,8 @@ if (typeof document !== "undefined") (() => {
       lineCount = n;
     }
     $("#lab-lines").scrollTop = ta.scrollTop;
+    const meta = $("#lab-code-meta");
+    if (meta) meta.textContent = t("codeLines", lineCount || 1);
     syncHighlight();
   }
   /* 高亮层与 textarea 同步：内容、滚动位置、框高按行数 */
@@ -545,7 +844,30 @@ if (typeof document !== "undefined") (() => {
       return false;
     }
   }
-  function setOutput(html) { $("#lab-output").innerHTML = html; }
+  /* 输出/运行记录面板折叠：无大空盒，点标题收起展开 */
+  function setPanelCollapsed(which, collapsed) {
+    const body = $(which === "output" ? "#lab-output" : "#lab-runs");
+    const toggle = $(which === "output" ? "#lab-output-toggle" : "#lab-runs-toggle");
+    if (!body || !toggle) return;
+    body.hidden = collapsed;
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.closest(".lab-panel").classList.toggle("is-collapsed", collapsed);
+  }
+  function syncPinUi() {
+    const pinned = !!(cur && cur.pinned);
+    $("#lab-pin-badge").hidden = !pinned;
+    $("#lab-pin-label").textContent = t(pinned ? "unpinLab" : "pinLab");
+  }
+  function closeLabMenu() {
+    const menu = $("#lab-menu");
+    if (menu) menu.hidden = true;
+    const more = $("#lab-more");
+    if (more) more.setAttribute("aria-expanded", "false");
+  }
+  function setOutput(html) {
+    $("#lab-output").innerHTML = html;
+    setPanelCollapsed("output", false); // 有新输出就展开，不藏结果
+  }
   function linesHtml(lines) {
     return lines.length
       ? `<pre class="lab-out-text">${esc(lines.join("\n"))}</pre>`
@@ -590,8 +912,14 @@ if (typeof document !== "undefined") (() => {
     const info = C.langInfo(lab.lang);
     $("#lab-title").textContent = lab.title;
     document.title = lab.title + " · LiveBook";
-    $("#lab-lang-badge").textContent = info.unknown ? t("unknownLang", info.label) : info.label;
+    $("#lab-lang-badge").textContent = info.badge;
+    $("#lab-lang-badge").title = info.unknown ? t("unknownLang", info.label) : info.label;
     $("#lab-lang-badge").className = "lab-badge lab-" + (C.isLang(lab.lang) ? lab.lang : "unknown");
+    $("#lab-file-tab").textContent = C.fileTabName(lab.lang);
+    syncPinUi();
+    closeLabMenu();
+    setPanelCollapsed("output", false);
+    setPanelCollapsed("runs", false);
     $("#lab-sql-tools").hidden = lab.lang !== "sql";
     lineCount = 0;
     setCode(lab.code || "");
@@ -761,13 +1089,108 @@ if (typeof document !== "undefined") (() => {
 
   /* ---------- 事件绑定 ---------- */
   function bind() {
-    $("#lab-new").addEventListener("click", async () => {
-      const lang = $("#lab-new-lang").value;
-      const lab = { id: uid(), title: t("untitledLab", C.LANGS[lang].label), lang,
-        code: sampleFor(lang), bookId: "", bookTitle: "", dbBytes: null,
+    /* Notion 式新建：先选模板（空白三语言 + 现成模板），选了直接建并打开 */
+    const isEn = () => window.LiveBookI18N && window.LiveBookI18N.lang === "en";
+    function renderTemplateList() {
+      const blank = Object.keys(C.LANGS).map((lang) => `
+        <button type="button" class="lab-template-card" data-blank="${lang}">
+          <span class="lab-badge lab-${lang}">${C.LANGS[lang].badge}</span>
+          <span class="lab-template-name">${esc(t("blankLab", C.LANGS[lang].label))}</span>
+          <span class="lab-template-desc">${esc(t("blankLabDesc"))}</span>
+        </button>`).join("");
+      const groups = Object.keys(C.LANGS).map((lang) => `
+        <h3 class="lab-template-group">${esc(C.LANGS[lang].label)}</h3>
+        <div class="lab-template-grid">${C.TEMPLATES.filter((x) => x.lang === lang).map((x) => {
+          const v = isEn() ? x.en : x.zh;
+          return `<button type="button" class="lab-template-card" data-template="${x.id}">
+            <span class="lab-badge lab-${lang}">${C.LANGS[lang].badge}</span>
+            <span class="lab-template-name">${esc(v.title)}</span>
+            <span class="lab-template-desc">${esc(v.desc)}</span>
+          </button>`;
+        }).join("")}</div>`).join("");
+      $("#lab-template-list").innerHTML =
+        `<div class="lab-template-grid">${blank}</div>` + groups;
+      $("#lab-template-list").querySelectorAll("[data-blank]").forEach((b) =>
+        b.addEventListener("click", () => createLab(b.dataset.blank, null)));
+      $("#lab-template-list").querySelectorAll("[data-template]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const tpl = C.templateById(b.dataset.template);
+          if (tpl) createLab(tpl.lang, tpl);
+        }));
+    }
+    async function createLab(lang, tpl) {
+      const v = tpl ? (isEn() ? tpl.en : tpl.zh) : null;
+      const lab = { id: uid(),
+        title: v ? v.title : t("untitledLab", C.LANGS[lang].label), lang,
+        code: v ? v.code : (isEn() ? C.BLANK_CODE_EN[lang] : C.BLANK_CODE[lang]),
+        bookId: "", bookTitle: "", dbBytes: null, pinned: false,
         createdAt: Date.now(), updatedAt: Date.now() };
       await put("labs", lab);
+      closeTemplatePicker();
       location.hash = "#/lab/" + lab.id;
+    }
+    function openTemplatePicker() {
+      renderTemplateList();
+      $("#lab-template-wrap").hidden = false;
+      document.body.classList.add("lab-template-open");
+    }
+    function closeTemplatePicker() {
+      $("#lab-template-wrap").hidden = true;
+      document.body.classList.remove("lab-template-open");
+    }
+    $("#lab-new").addEventListener("click", openTemplatePicker);
+    document.querySelectorAll("[data-template-close]").forEach((el) =>
+      el.addEventListener("click", closeTemplatePicker));
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (!$("#lab-template-wrap").hidden) closeTemplatePicker();
+      closeLabMenu();
+    });
+    /* 编辑页更多菜单：次操作全收这里，点外面/Esc/选完一项就关 */
+    $("#lab-more").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const menu = $("#lab-menu");
+      const open = menu.hidden;
+      menu.hidden = !open;
+      $("#lab-more").setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".lab-menu-wrap")) closeLabMenu();
+    });
+    $("#lab-menu").addEventListener("click", (e) => {
+      if (e.target.closest("button")) closeLabMenu();
+    });
+    $("#lab-output-toggle").addEventListener("click", () =>
+      setPanelCollapsed("output", $("#lab-output-toggle").getAttribute("aria-expanded") === "true"));
+    $("#lab-runs-toggle").addEventListener("click", () =>
+      setPanelCollapsed("runs", $("#lab-runs-toggle").getAttribute("aria-expanded") === "true"));
+    $("#lab-pin").addEventListener("click", async () => {
+      if (!cur) return;
+      cur.pinned = !cur.pinned;
+      await put("labs", cur);
+      syncPinUi();
+      showToastMsg(t(cur.pinned ? "labPinnedToast" : "labUnpinnedToast"));
+    });
+    $("#lab-duplicate").addEventListener("click", async () => {
+      if (!cur) return;
+      await flushSave(); // 副本带最新代码
+      const stored = await get("labs", cur.id) || cur;
+      const copy = C.duplicateLab(stored, uid(), Date.now(), t("labCopySuffix"));
+      await put("labs", copy);
+      showToastMsg(t("labDuplicated", copy.title));
+      location.hash = "#/lab/" + copy.id;
+    });
+    $("#lab-delete").addEventListener("click", async () => {
+      if (!cur) return;
+      const lab = cur;
+      if (!(await askConfirm(t("deleteLabConfirm", lab.title), { danger: true, confirmText: t("delete") }))) return;
+      pendingSave = null; // 防自动保存把已删实验复活
+      for (const r of await runsOf(lab.id)) await del("runs", r.id);
+      closeSqlDb(lab.id);
+      await del("labs", lab.id);
+      cur = null;
+      showToastMsg(t("deletedToast", lab.title));
+      location.hash = "#/labs";
     });
     $("#lab-search").addEventListener("input", (e) => { labQuery = e.target.value; renderLabGrid(); });
     $("#lab-runs-clear").addEventListener("click", async () => {
@@ -824,6 +1247,7 @@ if (typeof document !== "undefined") (() => {
       cur.bookTitle = cur.bookId ? e.target.selectedOptions[0].textContent.replace(/^[《“]|[》”]$/g, "") : "";
       cur.updatedAt = Date.now();
       await put("labs", cur);
+      closeLabMenu();
     });
     $("#lab-db-export").addEventListener("click", async () => {
       if (!cur) return;
@@ -875,6 +1299,11 @@ if (typeof document !== "undefined") (() => {
 
   function show(viewName, labId) {
     document.body.classList.remove("reading");
+    closeLabMenu();
+    if (viewName !== "list") {
+      $("#lab-template-wrap").hidden = true;
+      document.body.classList.remove("lab-template-open");
+    }
     if (viewName !== "editor") flushSave();
     for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor", "data"])
       $("#" + id).hidden = true;
@@ -904,11 +1333,14 @@ if (typeof document !== "undefined") (() => {
     if (!$("#labs").hidden) {
       document.title = t("labsTitle") + " · LiveBook";
       if (labsCache) renderLabGrid(); else renderList().catch(() => {});
+      if (!$("#lab-template-wrap").hidden) $("#lab-new").click();
     }
     if (!$("#lab-editor").hidden && cur) {
       if (!running) $("#lab-run-label").textContent = t("run");
       renderBookOptions().catch(() => {});
       renderRuns().catch(() => {});
+      syncPinUi();
+      syncLineNumbers();
       if (outputIsHint) showRunHint(); // 只重渲染提示，不动用户输出与代码
     }
   });
