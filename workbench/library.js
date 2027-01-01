@@ -148,6 +148,76 @@ const LibraryCore = (() => {
     if (m < 60) return { kind: "minutes", hours: 0, minutes: m };
     return { kind: "hours", hours: Math.floor(m / 60), minutes: m % 60 };
   }
+  /* 书籍状态：在读（读过未读完）/ 读完（≥99%）/ 未读，供书架筛选 */
+  function bookStatus(book) {
+    if (isFinished(book)) return "finished";
+    return progressInfo(book || {}).started ? "reading" : "unread";
+  }
+  const normalizeShelfFilter = (v) =>
+    ["all", "reading", "finished", "unread"].includes(v) ? v : "all";
+  const normalizeShelfView = (v) => (v === "list" ? "list" : "grid");
+  function shelfFilterCounts(books) {
+    const counts = { all: 0, reading: 0, finished: 0, unread: 0 };
+    for (const b of books || []) { counts.all++; counts[bookStatus(b)]++; }
+    return counts;
+  }
+  function filterBooksByStatus(books, filter) {
+    const f = normalizeShelfFilter(filter);
+    return f === "all" ? [...(books || [])]
+      : (books || []).filter((b) => bookStatus(b) === f);
+  }
+  /* 按出版社分组：组内保持传入顺序，组按本数降序、同数按名称，未识别（空）排最后 */
+  function groupBooksByPublisher(books) {
+    const groups = new Map();
+    for (const b of books || []) {
+      const name = String((b && b.publisher) || "").trim();
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(b);
+    }
+    return [...groups.entries()]
+      .map(([publisher, list]) => ({ publisher, books: list }))
+      .sort((a, b) => (!a.publisher) - (!b.publisher) ||
+        b.books.length - a.books.length ||
+        a.publisher.localeCompare(b.publisher, "zh-CN"));
+  }
+  /* 阅读统计（微信读书式）：本周周一至今日时长、累计、读完本数、批注总数
+     （跨页分组只算一条）、连续阅读天数（今天还没读则从昨天往前数，
+     分日记录只保留最近 31 天，连续天数以此为上限如实呈现）、本周逐日柱状 */
+  function readingStats(books, annotations, now) {
+    const today = new Date(now == null ? Date.now() : now);
+    today.setHours(0, 0, 0, 0);
+    const monday = new Date(today);
+    monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+    const mergedDays = {};
+    let totalSec = 0, finishedCount = 0;
+    for (const b of books || []) {
+      const st = normalizeReadStats(b && b.readStats);
+      totalSec += st.totalSec;
+      for (const [k, v] of Object.entries(st.days))
+        mergedDays[k] = (mergedDays[k] || 0) + v;
+      if (isFinished(b)) finishedCount++;
+    }
+    const weekDays = [];
+    let weekSec = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(monday); d.setDate(monday.getDate() + i);
+      const key = readDateKey(d);
+      const sec = mergedDays[key] || 0;
+      if (d <= today) weekSec += sec;
+      weekDays.push({ key, sec, isToday: d.getTime() === today.getTime(),
+        future: d > today });
+    }
+    let streakDays = 0;
+    const cursor = new Date(today);
+    if (!mergedDays[readDateKey(cursor)]) cursor.setDate(cursor.getDate() - 1);
+    while (streakDays < 366 && mergedDays[readDateKey(cursor)] > 0) {
+      streakDays++; cursor.setDate(cursor.getDate() - 1);
+    }
+    const annoKeys = new Set();
+    for (const a of annotations || []) if (a) annoKeys.add(a.groupId || a.id);
+    return { weekSec, totalSec, finishedCount,
+      annotationCount: annoKeys.size, streakDays, weekDays };
+  }
   /* 选区矩形（视口坐标）-> 相对页坐标（0~1 分数），缩放后仍对齐 */
   function rectsToFractions(clientRects, pageRect) {
     const out = [];
@@ -318,14 +388,18 @@ const LibraryCore = (() => {
       return true;
     });
   }
-  /* 书架搜索 + 排序：recent 最近阅读 / title 书名 / progress 阅读进度 */
+  /* 书架搜索 + 排序：recent 最近阅读 / title 书名 / progress 阅读进度 / publisher 出版社分组 */
   function sortBooks(books, mode, query, titleOf) {
     const q = String(query || "").trim().toLowerCase();
     const title = titleOf || ((b) => b.title || b.fileName || "");
     const list = (books || []).filter((b) => !q ||
       (title(b) + " " + (b.fileName || "")).toLowerCase().includes(q));
     const recent = (b) => b.lastReadAt || b.addedAt || 0;
-    if (mode === "title") list.sort((a, b) => title(a).localeCompare(title(b), "zh-CN") || recent(b) - recent(a));
+    if (mode === "publisher") list.sort((a, b) =>
+      (!String(a.publisher || "").trim()) - (!String(b.publisher || "").trim()) ||
+      String(a.publisher || "").trim().localeCompare(String(b.publisher || "").trim(), "zh-CN") ||
+      title(a).localeCompare(title(b), "zh-CN"));
+    else if (mode === "title") list.sort((a, b) => title(a).localeCompare(title(b), "zh-CN") || recent(b) - recent(a));
     else if (mode === "progress") list.sort((a, b) =>
       progressInfo(b).pct - progressInfo(a).pct || recent(b) - recent(a));
     else list.sort((a, b) => recent(b) - recent(a));
@@ -999,7 +1073,7 @@ const LibraryCore = (() => {
     pink: { label: "粉", css: "rgba(255,138,188,.34)", solid: "#e5498a", rgb: [1, 0.54, 0.74] },
     blue: { label: "蓝", css: "rgba(110,190,255,.34)", solid: "#1f8ae0", rgb: [0.43, 0.75, 1] },
   };
-  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, sliderPreview, chapterTicks, snapZoom, readDateKey, normalizeReadStats, addReadSeconds, todayReadSec, readDurationParts, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, annotationsToMindmap, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
+  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, sliderPreview, chapterTicks, snapZoom, readDateKey, normalizeReadStats, addReadSeconds, todayReadSec, readDurationParts, bookStatus, normalizeShelfFilter, normalizeShelfView, shelfFilterCounts, filterBooksByStatus, groupBooksByPublisher, readingStats, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, annotationsToMindmap, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -1642,12 +1716,60 @@ const LB = typeof document !== "undefined" ? (() => {
     if (total && total !== today) parts.push(t("readTotal", fmtDuration(total)));
     return parts.join(" · ");
   }
-  const shelf = { query: "", sort: localStorage.getItem("livebook-shelf-sort") || "recent" };
+  const shelf = { query: "",
+    sort: localStorage.getItem("livebook-shelf-sort") || "recent",
+    filter: C.normalizeShelfFilter(localStorage.getItem("livebook-shelf-filter")),
+    view: C.normalizeShelfView(localStorage.getItem("livebook-shelf-view")) };
+  /* 状态筛选胶囊（微信读书/Apple Books 式）：全部/在读/读完/未读带本数 */
+  function renderShelfFilters(all) {
+    const box = $("#shelf-filters");
+    if (!box) return;
+    box.hidden = !all.length;
+    if (!all.length) { box.innerHTML = ""; return; }
+    const counts = C.shelfFilterCounts(all);
+    box.innerHTML = ["all", "reading", "finished", "unread"].map((f) =>
+      `<button type="button" class="shelf-filter-chip${shelf.filter === f ? " is-active" : ""}"
+        data-shelf-filter="${f}" aria-pressed="${shelf.filter === f}">${
+        esc(t("filter" + f[0].toUpperCase() + f.slice(1)))}<span>${counts[f]}</span></button>`
+    ).join("");
+  }
+  /* 阅读统计卡（微信读书式）：本周/累计时长、读完、批注、连续天数 + 本周逐日柱 */
+  function renderReadingStats(all, annotations) {
+    const box = $("#reading-stats");
+    if (!box) return;
+    if (!all.length || shelf.query.trim()) { box.hidden = true; box.innerHTML = ""; return; }
+    const st = C.readingStats(all, annotations);
+    const dur = (sec) => fmtDuration(sec) || t("statsZero");
+    const maxSec = Math.max(1, ...st.weekDays.map((d) => d.sec));
+    const weekday = new Intl.DateTimeFormat(locale(), { weekday: "narrow" });
+    const cell = (label, value) =>
+      `<div class="stats-cell"><span class="stats-value">${esc(value)}</span><span class="stats-label">${esc(label)}</span></div>`;
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="stats-head">${ic("chart")}<span>${esc(t("statsTitle"))}</span></div>
+      <div class="stats-grid">
+        ${cell(t("statsWeek"), dur(st.weekSec))}
+        ${cell(t("statsTotal"), dur(st.totalSec))}
+        ${cell(t("statsFinished"), t("statsBooksVal", st.finishedCount))}
+        ${cell(t("statsAnnotations"), t("statsAnnoVal", st.annotationCount))}
+        ${cell(t("statsStreak"), t("statsStreakVal", st.streakDays))}
+      </div>
+      <div class="stats-week" role="img" aria-label="${esc(t("statsWeekAria", dur(st.weekSec)))}">
+        ${st.weekDays.map((d) => `
+        <span class="stats-day${d.isToday ? " is-today" : ""}${d.future ? " is-future" : ""}">
+          <span class="stats-bar-track"><span class="stats-bar" style="height:${d.sec ? Math.max(8, Math.round(d.sec / maxSec * 100)) : 0}%"></span></span>
+          <span class="stats-day-label">${esc(weekday.format(new Date(d.key + "T12:00:00")))}</span>
+        </span>`).join("")}
+      </div>`;
+  }
   async function renderLibrary() {
     const all = await getAll("books");
     const ocrCounts = new Map(await Promise.all(all.map(async (b) =>
       [b.id, await ocrCacheCount(b.id)])));
-    const books = C.sortBooks(all, shelf.sort, shelf.query, displayTitle);
+    const books = C.filterBooksByStatus(
+      C.sortBooks(all, shelf.sort, shelf.query, displayTitle), shelf.filter);
+    const annotations = shelf.query.trim() ? []
+      : await getAll("annotations").catch(() => []);
     $("#book-empty").hidden = all.length > 0;
     $("#book-empty").textContent = t("bookEmpty"); /* 加载失败文案不污染空状态 */
     const shelfSearchEl = $("#shelf-search"), shelfSortEl = $("#shelf-sort");
@@ -1663,11 +1785,18 @@ const LB = typeof document !== "undefined" ? (() => {
     const readModeEl = $("#shelf-readmode");
     if (readModeEl) readModeEl.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
     const noMatch = $("#book-no-match");
-    if (noMatch) noMatch.hidden = !(all.length && !books.length);
+    if (noMatch) {
+      noMatch.hidden = !(all.length && !books.length);
+      noMatch.textContent = t(!shelf.query.trim() && shelf.filter !== "all"
+        ? "bookNoMatchFilter" : "bookNoMatch");
+    }
+    renderShelfFilters(all);
+    renderReadingStats(all, annotations);
     /* 继续阅读大卡（微信读书式）：最近读的那本一点直达；无书/未读/搜索时不显示 */
     const contBox = $("#continue-reading");
     if (contBox) {
-      const cont = shelf.query.trim() ? null : C.pickContinueBook(all);
+      const cont = (shelf.query.trim() || shelf.filter !== "all")
+        ? null : C.pickContinueBook(all);
       if (!cont) { contBox.hidden = true; contBox.innerHTML = ""; }
       else {
         const p = C.progressInfo(cont);
@@ -1687,9 +1816,18 @@ const LB = typeof document !== "undefined" ? (() => {
         </a>`;
       }
     }
-    /* 导入入口是网格上方的紧凑横条，网格只放书；书卡只留封面/书名/进度 */
-    $("#book-grid").classList.toggle("is-empty", all.length === 0);
-    $("#book-grid").innerHTML = books.map((b) => {
+    /* 导入入口是网格上方的紧凑横条，网格只放书；书卡只留封面/书名/进度。
+       按出版社排序时插入分组头；列表视图靠 is-list 类切换行式排布 */
+    const gridEl = $("#book-grid");
+    gridEl.classList.toggle("is-empty", all.length === 0);
+    gridEl.classList.toggle("is-list", shelf.view === "list");
+    const viewBtn = $("#shelf-view-toggle");
+    if (viewBtn) {
+      viewBtn.innerHTML = ic(shelf.view === "list" ? "layoutGrid" : "listRows");
+      viewBtn.setAttribute("aria-label", t(shelf.view === "list" ? "viewGrid" : "viewList"));
+      viewBtn.title = t(shelf.view === "list" ? "viewGrid" : "viewList");
+    }
+    const cardHtml = (b) => {
       const p = C.progressInfo(b);
       const title = displayTitle(b);
       return `
@@ -1700,12 +1838,22 @@ const LB = typeof document !== "undefined" ? (() => {
             ${b.cover ? `<img alt="" src="${b.cover}">` : `<span class="book-cover-fallback" style="--cover-hue:${C.coverHue(title)}"><span class="fallback-title">${esc(title)}</span>${b.publisher ? `<span class="fallback-publisher">${esc(b.publisher)}</span>` : ""}</span>`}
             ${C.isFinished(b) ? `<span class="book-finished-badge">${esc(t("finishedBadge"))}</span>` : ""}
           </span>
-          <span class="book-title" title="${esc(title)}">${esc(title)}</span>
+          <span class="book-main"><span class="book-title" title="${esc(title)}">${esc(title)}</span>
           <span class="book-meta-line">${p.started ? esc(t("shelfReadPct", p.pct)) : esc(t("unread"))}${b.pages ? " · " + esc(t("shelfPages", b.pages)) : ""}</span>
+          <span class="book-list-extra">
+            ${b.publisher ? `<span class="book-list-publisher">${esc(b.publisher)}</span>` : ""}
+            <span class="book-list-track" aria-hidden="true"><span style="width:${p.started ? p.pct : 0}%"></span></span>
+            <span class="book-list-meta">${p.started ? esc(t("progressPageOf", p.page, b.pages || p.page)) : esc(t("unread"))}${b.lastReadAt ? " · " + esc(t("lastRead")) + " " + esc(fmtDate(b.lastReadAt)) : ""}</span>
+          </span></span>
         </button>
         ${ocrRowHtml(b, ocrCounts.get(b.id) || 0)}
       </article>`;
-    }).join("");
+    };
+    gridEl.innerHTML = shelf.sort === "publisher"
+      ? C.groupBooksByPublisher(books).map((g) =>
+          `<h2 class="shelf-group-head">${esc(g.publisher || t("unknownPublisher"))}<span>${esc(t("groupCount", g.books.length))}</span></h2>` +
+          g.books.map(cardHtml).join("")).join("")
+      : books.map(cardHtml).join("");
     $("#book-grid").querySelectorAll("[data-open-book]").forEach((btn) =>
       btn.addEventListener("click", () => openBookDetail(btn.dataset.openBook, btn)));
   }
@@ -3631,6 +3779,20 @@ const LB = typeof document !== "undefined" ? (() => {
     if (shelfSort) shelfSort.addEventListener("change", () => {
       shelf.sort = shelfSort.value;
       localStorage.setItem("livebook-shelf-sort", shelf.sort);
+      renderLibrary();
+    });
+    const shelfFilters = $("#shelf-filters");
+    if (shelfFilters) shelfFilters.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-shelf-filter]");
+      if (!btn) return;
+      shelf.filter = C.normalizeShelfFilter(btn.dataset.shelfFilter);
+      localStorage.setItem("livebook-shelf-filter", shelf.filter);
+      renderLibrary();
+    });
+    const shelfViewBtn = $("#shelf-view-toggle");
+    if (shelfViewBtn) shelfViewBtn.addEventListener("click", () => {
+      shelf.view = shelf.view === "list" ? "grid" : "list";
+      localStorage.setItem("livebook-shelf-view", shelf.view);
       renderLibrary();
     });
     const shelfReadMode = $("#shelf-readmode");
