@@ -2311,3 +2311,39 @@ body.lb-dialog-open { overflow: hidden; }
   .lab-code-wrap { flex: none; height: min(var(--lab-code-h, 320px), 54dvh); min-height: 190px; }
   .lab-side .lab-output { flex: none; max-height: 260px; }
 }
+
+/* ============================================================
+   第二十七批：最后一轮小问题（toast/空状态/实验布局/导图卡/存储端点）
+   ============================================================ */
+/* toast 更醒目：实色底 + 明显边框 + 深阴影，深浅主题都一眼看见 */
+.lb-toast {
+  padding: 11px 20px; font-size: 14px;
+  border: 1.5px solid color-mix(in srgb, var(--primary-ink) 55%, transparent);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .38), 0 4px 12px rgba(0, 0, 0, .28);
+}
+[data-theme="dark"] .lb-toast { border-color: rgba(24, 24, 27, .65); }
+/* 书架空状态重心上移：不再 margin-top:auto 沉到中下，上方留白收紧 */
+#library:has(#book-empty:not([hidden])) #book-empty { margin-top: 26px; }
+/* 实验编辑铺满视口：下半屏不再全空，代码/输出吃剩余高度 */
+#lab-editor:not([hidden]) {
+  display: flex; flex-direction: column;
+  min-height: calc(100dvh - 72px);
+}
+#lab-editor .lab-layout { flex: 1; min-height: 0; }
+.lab-code-wrap { max-height: none; }
+.lab-side .lab-output { min-height: 160px; }
+/* 运行按钮紧贴「代码」标题，不再悬在两栏缝隙边像误位 */
+.lab-code-head { justify-content: flex-start; }
+.lab-code-head .lab-run-btn { margin-left: 2px; }
+@media (max-width: 900px) {
+  #lab-editor:not([hidden]) { min-height: 0; }
+  .lab-code-wrap { max-height: 54dvh; }
+}
+/* 导图卡右侧铺满：文字顶对齐填满高度，操作行沉底，不再右上大片留白 */
+.map-card.has-thumb .map-card-main { align-items: stretch; }
+.map-card-text { justify-content: flex-start; padding-top: 2px; }
+.map-card-stats { margin-top: 2px; }
+.map-card.has-thumb .map-card-actions { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.map-thumb { align-self: stretch; }
+/* 存储进度 0% 最小可见端点 */
+.storage-track > span { min-width: 10px; }
