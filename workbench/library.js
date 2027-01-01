@@ -1801,6 +1801,24 @@ const LB = typeof document !== "undefined" ? (() => {
     clearSlideSelection();
     renderHighlights();
     renderAnnotationList();
+    showToast(t("annoSaved"));
+  }
+  /* 统一 toast 反馈：批注保存/复制等操作有明确回执，自动消失不遮正文 */
+  let toastTimer = null;
+  function showToast(msg) {
+    let el = document.querySelector("#lb-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "lb-toast";
+      el.className = "lb-toast";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
   }
   let pendingSelection = null;
   /* ---------- 滑词选择 ----------
@@ -2931,6 +2949,7 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#sel-copy").addEventListener("click", async () => {
       try {
         if (pendingSelection) await navigator.clipboard.writeText(pendingSelection.quote);
+        showToast(t("copied"));
       } catch (e) { alert(t("copyFailed", e.message)); }
       clearSlideSelection();
     });
