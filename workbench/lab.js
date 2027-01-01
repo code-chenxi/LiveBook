@@ -814,6 +814,7 @@ if (typeof document !== "undefined") (() => {
       if (title && title.trim()) {
         cur.title = title.trim(); cur.updatedAt = Date.now();
         $("#lab-title").textContent = cur.title;
+        document.title = cur.title + " · LiveBook";
         await put("labs", cur);
       }
     });

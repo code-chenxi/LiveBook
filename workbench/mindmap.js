@@ -143,28 +143,63 @@ const MindmapCore = (() => {
   /* 手势判定：长按（静止够久）/ 双击（间隔够短且同节点） */
   const isLongPress = (ms, dist) => ms >= 480 && dist <= 10;
   const isDoubleTap = (gapMs, sameNode) => !!sameNode && gapMs >= 0 && gapMs <= 320;
-  /* 列表缩略预览：真实布局等比缩进卡片盒，节点/连线/分支色与编辑器一致 */
+  /* 预览文字自适应：按节点宽反推字号，常见长度完整显示，
+     太长才缩到下限字号并截断加省略号（此前固定 10px 只剩 2 字） */
+  function thumbTextFit(text, w, h, isRoot) {
+    const raw = String(text || "");
+    const unit = (ch) => ch.charCodeAt(0) > 255 ? 1 : ch === " " ? 0.35 : 0.58;
+    const units = [...raw].reduce((n, ch) => n + unit(ch), 0) || 1;
+    const avail = Math.max(10, w - 7);
+    let fs = Math.min(isRoot ? 11 : 10.5, avail / units, Math.max(6, h * 0.62));
+    fs = Math.max(5.2, fs);
+    if (units * fs <= avail + 0.5) return { fs, text: raw, full: true };
+    let used = 0, shown = "";
+    for (const ch of raw) {
+      if ((used + unit(ch) + 0.6) * fs > avail) break;
+      used += unit(ch); shown += ch;
+    }
+    return { fs, text: (shown || raw.slice(0, 1)) + "…", full: false };
+  }
+  /* 列表缩略预览：真实布局缩进卡片盒。横向列距压缩、节点适当加宽，
+     子节点文字才有地方完整显示；分支色与编辑器一致 */
   function thumbPreview(root, boxW = 248, boxH = 132) {
     if (!root) return { nodes: [], edges: [], w: boxW, h: boxH };
-    const pos = layout(root);
-    const maxX = Math.max(...[...pos.values()].map((p) => p.x + p.w));
+    /* 节点太多时只预览根 + 一级分支，文字才看得清，不挤成一团 */
+    const shallow = count(root) > 16;
+    const pos = layout(shallow ? { ...root, children: root.children.map((c) => ({ ...c, children: [] })) } : root);
+    const X = 0.58; /* 列距压缩系数：编辑器 252 列距在预览里太浪费 */
+    const maxDepth = Math.max(...[...pos.values()].map((p) => p.depth));
+    const maxX = Math.max(...[...pos.values()].map((p) => p.x * X + p.w * 1.18));
     const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h));
-    const k = Math.min((boxW - 20) / maxX, (boxH - 20) / maxY, 0.62);
+    const k = Math.min((boxW - 16) / maxX, (boxH - 16) / maxY, 0.85);
     const ox = (boxW - maxX * k) / 2, oy = (boxH - maxY * k) / 2;
-    const nodes = [], edges = [];
+    const nodes = [], edges = [], byId = new Map();
     const walk = (n) => {
       const p = pos.get(n.id);
       if (!p) return;
-      nodes.push({ id: n.id, text: n.text, depth: p.depth, branch: p.branch,
-        x: ox + p.x * k, y: oy + p.y * k, w: Math.max(14, p.w * k), h: Math.max(9, p.h * k) });
-      (n.collapsed ? [] : n.children).forEach((c) => {
-        const q = pos.get(c.id);
-        if (q) edges.push({ branch: q.branch, x1: ox + (p.x + p.w) * k, y1: oy + (p.y + p.h / 2) * k,
-          x2: ox + q.x * k, y2: oy + (q.y + q.h / 2) * k });
-        walk(c);
-      });
+      const x = ox + p.x * X * k;
+      let w = Math.max(22, p.w * k * 1.18);
+      if (p.depth < maxDepth) { /* 不压到下一列 */
+        const nextX = ox + (p.x + COL) * X * k;
+        w = Math.min(w, Math.max(22, nextX - x - 9));
+      }
+      const node = { id: n.id, text: n.text, depth: p.depth, branch: p.branch,
+        x, y: oy + (p.y + p.h / 2) * k - Math.max(13, p.h * k * 1.15) / 2,
+        w, h: Math.max(13, p.h * k * 1.15) };
+      nodes.push(node); byId.set(n.id, node);
+      (n.collapsed || (shallow && n !== root) ? [] : n.children).forEach(walk);
     };
     walk(root);
+    const link = (n) => {
+      const a = byId.get(n.id);
+      if (!a) return;
+      (n.collapsed || (shallow && n !== root) ? [] : n.children).forEach((c) => {
+        const b = byId.get(c.id);
+        if (b) edges.push({ branch: b.branch, x1: a.x + a.w, y1: a.y + a.h / 2, x2: b.x, y2: b.y + b.h / 2 });
+        link(c);
+      });
+    };
+    link(root);
     return { nodes, edges, w: boxW, h: boxH, k };
   }
 
@@ -245,7 +280,7 @@ const MindmapCore = (() => {
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -331,11 +366,11 @@ if (typeof document !== "undefined") (() => {
       const thumb = `<span class="map-thumb" aria-hidden="true"><svg viewBox="0 0 ${pv.w} ${pv.h}" preserveAspectRatio="xMidYMid meet">${
         pv.edges.map((e) => `<path d="M${e.x1.toFixed(1)} ${e.y1.toFixed(1)} C${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y1.toFixed(1)}, ${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y2.toFixed(1)}, ${e.x2.toFixed(1)} ${e.y2.toFixed(1)}" fill="none" stroke="${C.branchColor(e.branch)}" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>`).join("")}${
         pv.nodes.map((n) => { const root = n.depth === 0;
-          const fs = root ? Math.max(7, Math.min(10.5, n.h * 0.52)) : 10;
-          const chars = Math.max(2, Math.floor((n.w - 6) / (fs * 1.02)));
-          const show = root || (n.w > 34 && n.h > 13);
+          const fit = C.thumbTextFit(n.text, n.w, n.h, root);
+          const fs = fit.fs;
+          const show = root || (n.w > 24 && n.h > 11);
           return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? "var(--primary)" : C.branchColor(n.branch)}${root ? ";fill:var(--primary);stroke:var(--primary)" : ""}"/>${
-          show ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${esc(String(n.text).slice(0, chars))}</text>` : ""}</g>`; }).join("")
+          show ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${esc(fit.text)}</text>` : ""}</g>`; }).join("")
       }</svg></span>`;
       /* 分支名只在左侧预览里出现一次，右侧不再用标签重复一遍 */
       return `
@@ -987,7 +1022,7 @@ if (typeof document !== "undefined") (() => {
     $("#map-rename").addEventListener("click", async () => {
       if (!cur) return;
       const title = await askPrompt(t("mapNamePrompt"), cur.title);
-      if (title && title.trim()) { cur.title = title.trim(); $("#map-title").textContent = cur.title; scheduleSave(false); }
+      if (title && title.trim()) { cur.title = title.trim(); $("#map-title").textContent = cur.title; document.title = cur.title + " · LiveBook"; scheduleSave(false); }
     });
     $("#map-book").addEventListener("change", async (e) => {
       if (!cur) return;
