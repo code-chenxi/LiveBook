@@ -69,7 +69,7 @@
 <main id="library" class="page library-page" hidden>
   <section class="library-head">
     <h1 data-i18n="navLibrary">书架</h1>
-    <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点封面继续读，⋯ 里可重命名、导出批注版。</p>
+    <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点一本书看详情和进度。</p>
     <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
     <span class="shelf-tools">
       <label class="readmode-label"><span data-i18n="readModeLabel">阅读模式</span>
@@ -87,9 +87,14 @@
     </span>
   </section>
   <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
-  <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的，点导入卡加第一本 PDF。</p>
+  <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的。导入第一本 PDF，进度、批注和笔记都会存在这里。</p>
   <p id="book-no-match" class="empty" hidden data-i18n="bookNoMatch">没有匹配的书，换个关键词试试。</p>
 </main>
+
+<div id="book-detail" class="book-detail" hidden>
+  <div class="book-detail-backdrop" data-detail-backdrop></div>
+  <section id="book-detail-card" class="book-detail-card" role="dialog" aria-modal="true" aria-labelledby="detail-title"></section>
+</div>
 
 <main id="book-reader" class="book-reader" hidden>
   <div id="reader-controls" class="reader-controls" aria-label="阅读控制" data-i18n-aria="readerControls">
