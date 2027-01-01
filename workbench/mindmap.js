@@ -171,6 +171,11 @@ if (typeof document !== "undefined") (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+
+  const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
+  const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
+  const showAlert = (msg) => window.LiveBookDialog.alert(msg);
+  const showToastMsg = (msg) => window.LiveBookDialog.toast(msg);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const fmtDate = (v) => v ? new Date(v).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   const quoteBook = (title) => (window.LiveBookI18N && window.LiveBookI18N.lang === "en" ? "“" + title + "”" : "《" + title + "》");
@@ -258,13 +263,13 @@ if (typeof document !== "undefined") (() => {
     const byId = (id) => maps.find((m) => m.id === id);
     $("#map-grid").querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
       const m = byId(b.dataset.rename);
-      const title = prompt(t("mapNamePrompt"), m.title);
+      const title = await askPrompt(t("mapNamePrompt"), m.title);
       if (title && title.trim()) { m.title = title.trim(); m.updatedAt = Date.now(); await put("maps", m); renderList(); }
     }));
     $("#map-grid").querySelectorAll("[data-export]").forEach((b) => b.addEventListener("click", () => exportMap(byId(b.dataset.export))));
     $("#map-grid").querySelectorAll("[data-del-map]").forEach((b) => b.addEventListener("click", async () => {
       const m = byId(b.dataset.delMap);
-      if (!confirm(t("deleteMapConfirm", m.title))) return;
+      if (!(await askConfirm(t("deleteMapConfirm", m.title), { danger: true, confirmText: t("delete") }))) return;
       await del("maps", m.id);
       for (const v of await versionsOf(m.id)) await del("versions", v.id);
       renderList();
@@ -289,7 +294,7 @@ if (typeof document !== "undefined") (() => {
         bookId: "", bookTitle: String(data.bookTitle || ""), root, createdAt: now, updatedAt: now };
       await put("maps", m);
       location.hash = `#/mindmap/${m.id}`;
-    } catch (e) { alert(t("importFailed", e.message)); }
+    } catch (e) { showAlert(t("importFailed", e.message)); }
   }
 
   /* ---------- 编辑器 ---------- */
@@ -366,7 +371,7 @@ if (typeof document !== "undefined") (() => {
       </div>`).join("") : `<p class="muted">${t("noVersions")}</p>`;
     $("#version-list").querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
       const v = list.find((x) => x.id === b.dataset.restore);
-      if (!confirm(t("restoreConfirm", fmtDate(v.createdAt)))) return;
+      if (!(await askConfirm(t("restoreConfirm", fmtDate(v.createdAt))))) return;
       await snapshotNow(t("beforeRestore"));
       cur.root = JSON.parse(JSON.stringify(v.root));
       cur.title = v.title;
@@ -699,7 +704,7 @@ if (typeof document !== "undefined") (() => {
     input.addEventListener("change", () => { if (input.files[0]) importMap(input.files[0]); input.value = ""; });
     $("#map-rename").addEventListener("click", async () => {
       if (!cur) return;
-      const title = prompt(t("mapNamePrompt"), cur.title);
+      const title = await askPrompt(t("mapNamePrompt"), cur.title);
       if (title && title.trim()) { cur.title = title.trim(); $("#map-title").textContent = cur.title; scheduleSave(false); }
     });
     $("#map-book").addEventListener("change", async (e) => {

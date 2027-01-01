@@ -261,6 +261,11 @@ if (typeof document !== "undefined") (() => {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = DataCore.fmtSize;
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+
+  const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
+  const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
+  const showAlert = (msg) => window.LiveBookDialog.alert(msg);
+  const showToastMsg = (msg) => window.LiveBookDialog.toast(msg);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const coreMsgs = () => ({ invalidZip: t("invalidZip"), zipCorrupt: t("zipCorrupt"),
     notBackup: t("notBackup"), backupTooNew: t("backupTooNew", "{a}"), backupMissing: t("backupMissing", "{a}"),
@@ -357,7 +362,7 @@ if (typeof document !== "undefined") (() => {
         entries.find((e) => e.name === "manifest.json").data)), coreMsgs());
       const problems = C.verifyBackup(parsed, new Set(fileMap.keys()), new Set(labDbs.keys()));
       const missingPdf = problems.filter((x) => x.code === "missingPdf").length;
-      if (missingPdf && !confirm(t("exportMissingConfirm", missingPdf))) {
+      if (missingPdf && !(await askConfirm(t("exportMissingConfirm", missingPdf)))) {
         $("#data-status").textContent = t("exportCancelled");
         return;
       }
@@ -493,13 +498,13 @@ if (typeof document !== "undefined") (() => {
   async function applyImport() {
     if (!pending) return;
     const strategy = currentStrategy();
-    if (strategy === "replace" && !confirm(t("replaceConfirm"))) return;
+    if (strategy === "replace" && !(await askConfirm(t("replaceConfirm"), { danger: true, confirmText: t("confirmImport") }))) return;
     try {
       const est = await navigator.storage.estimate();
       if (strategy !== "replace" && est.usage != null && est.quota != null &&
           pending.incomingBytes > Math.max(0, est.quota - est.usage) &&
-          !confirm(t("importQuotaConfirm", fmtSize(pending.incomingBytes),
-            fmtSize(Math.max(0, est.quota - est.usage))))) return;
+          !(await askConfirm(t("importQuotaConfirm", fmtSize(pending.incomingBytes),
+            fmtSize(Math.max(0, est.quota - est.usage)))))) return;
     } catch (_) { /* 估算不可用就照常导入 */ }
     const btn = $("#data-import-apply");
     btn.disabled = true; btn.textContent = t("importing");
