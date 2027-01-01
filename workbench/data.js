@@ -184,6 +184,21 @@ const DataCore = (() => {
     return problems;
   }
   /* 备份大小预估：manifest 字节 + PDF/sqlite 字节 + zip 条目开销 */
+  /* 概览统计只用记录字段算，不把 PDF 字节读进内存 */
+  function overviewStats(data) {
+    const books = (data && data.books) || [], labs = (data && data.labs) || [];
+    return {
+      bookCount: books.length,
+      pdfBytes: books.reduce((s, b) => s + (Number(b.size) || 0), 0),
+      noteCount: ((data && data.notes) || []).length,
+      annotationCount: ((data && data.annotations) || []).length,
+      mapCount: ((data && data.maps) || []).length,
+      versionCount: ((data && data.versions) || []).length,
+      labCount: labs.length,
+      runCount: ((data && data.runs) || []).length,
+      labDbBytes: labs.reduce((s, l) => s + ((l.dbBytes && l.dbBytes.length) || 0), 0),
+    };
+  }
   function estimateBackupBytes(manifestBytes, fileSizes, labSizes) {
     const overhead = (n) => n * 128 + 22;
     return manifestBytes + fileSizes.reduce((a, b) => a + b, 0) +
@@ -236,7 +251,7 @@ const DataCore = (() => {
       : String(Math.round(v * 100) / 100);
     return text + " " + units[i];
   }
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -295,11 +310,19 @@ if (typeof document !== "undefined") (() => {
   }
 
   async function renderOverview() {
-    const { data, fileMap, labDbs } = await collect();
-    const pdfBytes = [...fileMap.values()].reduce((s, b) => s + b.length, 0);
+    /* 概览只读记录不读 PDF 字节：书多时 collect() 会把全部 PDF 读进内存 */
+    const [books, notes, annotations, maps, versions, labs, runs] = await Promise.all([
+      readStore(DBS.library.name, "books"), readStore(DBS.library.name, "notes"),
+      readStore(DBS.library.name, "annotations"), readStore(DBS.mindmaps.name, "maps"),
+      readStore(DBS.mindmaps.name, "versions"), readStore(DBS.labs.name, "labs"),
+      readStore(DBS.labs.name, "runs"),
+    ]);
+    const data = { books, notes, annotations, maps, versions, labs, runs };
+    const stats = C.overviewStats(data);
     const manifestBytes = new TextEncoder().encode(JSON.stringify(data)).length;
     const estimate = C.estimateBackupBytes(manifestBytes,
-      [...fileMap.values()].map((b) => b.length), [...labDbs.values()].map((b) => b.length));
+      books.map((b) => Number(b.size) || 0),
+      labs.map((l) => (l.dbBytes && l.dbBytes.length) || 0));
     let quota = "";
     try {
       const est = await navigator.storage.estimate();
@@ -308,10 +331,10 @@ if (typeof document !== "undefined") (() => {
         : t("quotaUsed", fmtSize(est.usage));
     } catch (_) { /* 估算不可用就不显示 */ }
     const rows = [
-      [t("overviewBooks"), t("overviewBooksVal", data.books.length, fmtSize(pdfBytes))],
-      [t("overviewNotes"), t("overviewNotesVal", data.notes.length, data.annotations.length)],
-      [t("overviewMaps"), t("overviewMapsVal", data.maps.length, data.versions.length)],
-      [t("overviewLabs"), t("overviewLabsVal", data.labs.length, data.runs.length)],
+      [t("overviewBooks"), t("overviewBooksVal", stats.bookCount, fmtSize(stats.pdfBytes))],
+      [t("overviewNotes"), t("overviewNotesVal", stats.noteCount, stats.annotationCount)],
+      [t("overviewMaps"), t("overviewMapsVal", stats.mapCount, stats.versionCount)],
+      [t("overviewLabs"), t("overviewLabsVal", stats.labCount, stats.runCount)],
       [t("overviewBackup"), t("overviewBackupVal", fmtSize(estimate))],
     ];
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
@@ -449,12 +472,15 @@ if (typeof document !== "undefined") (() => {
       req.onerror = () => rej(req.error);
       req.onsuccess = () => {
         const d = req.result;
-        const t = d.transaction(store, "readwrite");
-        const os = t.objectStore(store);
-        if (clear) os.clear();
-        for (const r of rows) os.put(r);
-        t.oncomplete = () => { d.close(); res(); };
-        t.onerror = () => { d.close(); rej(t.error); };
+        try {
+          const t = d.transaction(store, "readwrite");
+          const os = t.objectStore(store);
+          if (clear) os.clear();
+          for (const r of rows) os.put(r);
+          t.oncomplete = () => { d.close(); res(); };
+          t.onerror = () => { d.close(); rej(t.error); };
+          t.onabort = () => { d.close(); rej(t.error || new Error(store)); };
+        } catch (e) { d.close(); rej(e); } /* 同步抛错也要结算，不能让导入挂起 */
       };
     });
   }

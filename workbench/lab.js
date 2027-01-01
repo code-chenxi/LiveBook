@@ -740,23 +740,33 @@ if (typeof document !== "undefined") (() => {
       }
     });
     $("#lab-book").addEventListener("change", async (e) => {
+      if (!cur) return;
       cur.bookId = e.target.value;
       cur.bookTitle = cur.bookId ? e.target.selectedOptions[0].textContent.replace(/^[《“]|[》”]$/g, "") : "";
       cur.updatedAt = Date.now();
       await put("labs", cur);
     });
     $("#lab-db-export").addEventListener("click", async () => {
-      const db = await sqlDbFor(cur);
-      const blob = new Blob([db.export()], { type: "application/vnd.sqlite3" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = cur.title.replace(/[\\/:*?"<>|]/g, "_") + ".sqlite";
-      a.click();
-      URL.revokeObjectURL(a.href);
+      if (!cur) return;
+      const lab = cur;
+      try {
+        const db = await sqlDbFor(lab);
+        const blob = new Blob([db.export()], { type: "application/vnd.sqlite3" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = lab.title.replace(/[\\/:*?"<>|]/g, "_") + ".sqlite";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      } catch (err) {
+        outputIsHint = false;
+        setOutput(linesHtml([t("errorPrefix") + err.message]));
+      }
     });
     const importInput = $("#lab-db-import-input");
     $("#lab-db-import").addEventListener("click", () => importInput.click());
     importInput.addEventListener("change", async () => {
+      if (!cur) { importInput.value = ""; return; }
+      const lab = cur;
       const file = importInput.files[0];
       importInput.value = "";
       if (!file) return;
@@ -772,9 +782,9 @@ if (typeof document !== "undefined") (() => {
       try {
         const db = new SQL.Database(bytes);
         db.exec("SELECT name FROM sqlite_master LIMIT 1"); // 校验是真 SQLite 文件
-        closeSqlDb(cur.id); // 替换前关掉旧 Database，释放 wasm 内存
-        sqlDbs.set(cur.id, db);
-        await persistSqlDb();
+        closeSqlDb(lab.id); // 替换前关掉旧 Database，释放 wasm 内存
+        sqlDbs.set(lab.id, db);
+        await persistSqlDb(lab);
         outputIsHint = false;
         setOutput(`<p class="muted">${t("dbImported")}</p>`);
       } catch (err) {
@@ -787,7 +797,7 @@ if (typeof document !== "undefined") (() => {
   function show(viewName, labId) {
     document.body.classList.remove("reading");
     if (viewName !== "editor") flushSave();
-    for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor"])
+    for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor", "data"])
       $("#" + id).hidden = true;
     $("#labs").hidden = viewName !== "list";
     $("#lab-editor").hidden = viewName !== "editor";

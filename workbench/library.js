@@ -467,6 +467,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const all = await getAll("books");
     const books = C.sortBooks(all, shelf.sort, shelf.query, displayTitle);
     $("#book-empty").hidden = all.length > 0;
+    $("#book-empty").textContent = t("bookEmpty"); /* 加载失败文案不污染空状态 */
     const shelfSearchEl = $("#shelf-search"), shelfSortEl = $("#shelf-sort");
     if (shelfSearchEl) shelfSearchEl.disabled = all.length === 0;
     if (shelfSortEl) shelfSortEl.disabled = all.length === 0;
@@ -765,14 +766,24 @@ const LB = typeof document !== "undefined" ? (() => {
     hint.hidden = dismissed || cur.textPages.get(cur.page) !== false;
   }
 
+  let openBookSeq = 0;
   async function openBook(id) {
+    const seq = ++openBookSeq;
     const book = await get("books", id);
     const fileRec = await get("files", id);
-    if (!book || !fileRec) { $("#book-title").textContent = t("bookNotFound"); return; }
+    if (seq !== openBookSeq) return; /* 快速切书：慢的旧打开不覆盖后打开的 */
+    if (!book || !fileRec) {
+      cur = null;
+      $("#book-title").textContent = t("bookNotFound");
+      $("#pdf-stage").innerHTML = `<p class="reader-missing">${t("bookNotFound")}</p>`;
+      return;
+    }
     const lib = await pdfjs();
     const buf = await fileRec.blob.arrayBuffer();
     const doc = await lib.getDocument({ data: buf }).promise;
+    if (seq !== openBookSeq) { await doc.destroy().catch(() => {}); return; }
     const baseVp = (await doc.getPage(1)).getViewport({ scale: 1 });
+    if (seq !== openBookSeq) { await doc.destroy().catch(() => {}); return; }
     cur = { book, doc, page: Math.min(book.progressPage || 1, doc.numPages),
       scale: 1.4, mode: "width", rendering: false, pending: false, annotations: [], hasText: true,
       baseW: baseVp.width, baseH: baseVp.height,
@@ -787,6 +798,7 @@ const LB = typeof document !== "undefined" ? (() => {
     slider.max = doc.numPages; slider.value = cur.page;
     book.lastReadAt = Date.now();
     await put("books", book);
+    if (seq !== openBookSeq) return;
     cur.annotations = await annotationsOf(book.id);
     ui.outline = false; ui.notes = false; /* 沉浸打开：面板默认收起，不沿用上次展开 */
     applyPanels();
@@ -1406,6 +1418,8 @@ const LB = typeof document !== "undefined" ? (() => {
         return;
       }
       if (!cur || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      if (e.key === " " && document.activeElement.closest &&
+          document.activeElement.closest("button, a")) return; /* 空格留给聚焦的按钮 */
       if (e.key === "ArrowLeft" || e.key === "PageUp") gotoPage(cur.page - 1);
       if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { e.preventDefault(); gotoPage(cur.page + 1); }
       if (e.key === "+" || e.key === "=") zoomTo(cur.scale * 1.2);
@@ -1654,6 +1668,7 @@ const LB = typeof document !== "undefined" ? (() => {
       addAnnotation("highlight", "yellow", $("#sel-comment-input").value.trim()));
 
     $("#note-editor").addEventListener("input", () => {
+      if (!cur) return;
       renderNotePreview();
       $("#note-status").textContent = t("saving");
       clearTimeout(noteTimer);

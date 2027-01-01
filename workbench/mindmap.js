@@ -123,7 +123,11 @@ const MindmapCore = (() => {
   }
   const clampZoom = (k) => Math.max(0.25, Math.min(2.2, k));
 
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom };
+  /* 自动保存快照：捕获目标导图深拷贝，切导图后定时器仍存回原导图 */
+  function makeSaveSnapshot(map) {
+    return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
+  }
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -197,6 +201,7 @@ if (typeof document !== "undefined") (() => {
   async function renderList() {
     const maps = (await getAll("maps")).sort((a, b) => b.updatedAt - a.updatedAt);
     $("#map-empty").hidden = maps.length > 0;
+    $("#map-empty").textContent = t("mapEmpty"); /* 加载失败文案不污染空状态 */
     $("#map-grid").innerHTML = maps.map((m) => `
       <article class="map-card">
         <a class="map-card-main" href="#/mindmap/${m.id}">
@@ -225,12 +230,13 @@ if (typeof document !== "undefined") (() => {
     }));
   }
   function exportMap(m) {
+    if (!m) return;
     const data = { app: "livebook-mindmap", version: 1, title: m.title, bookTitle: m.bookTitle || "", root: m.root, exportedAt: new Date().toISOString() };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     a.download = `${m.title || t("mapFileFallback")}.json`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
   async function importMap(file) {
     try {
@@ -257,9 +263,13 @@ if (typeof document !== "undefined") (() => {
     $("#map-book").innerHTML = `<option value="">${t("noLinkBook")}</option>` +
       books.map((b) => `<option value="${b.id}" ${b.id === cur.bookId ? "selected" : ""}>${esc(quoteBook(b.title))}</option>`).join("");
   }
+  let openMapSeq = 0;
   async function openMap(id) {
-    cur = await get("maps", id);
-    if (!cur) { $("#map-title").textContent = t("mapNotFound"); return; }
+    const seq = ++openMapSeq;
+    const map = await get("maps", id);
+    if (seq !== openMapSeq) return; /* 快速切换：慢的旧打开不覆盖后打开的 */
+    cur = map;
+    if (!cur) { $("#map-title").textContent = t("mapNotFound"); $("#map-world").innerHTML = ""; return; }
     selected = cur.root.id;
     $("#map-title").textContent = cur.title;
     document.title = cur.title + " · LiveBook";
@@ -268,15 +278,33 @@ if (typeof document !== "undefined") (() => {
     fit();
     renderVersions();
   }
+  let pendingMapSave = null;
   function scheduleSave(snapshot) {
+    if (!cur) return;
+    pendingMapSave = { snap: C.makeSaveSnapshot(cur), snapshot: !!snapshot };
     clearTimeout(saveTimer);
     $("#map-status").textContent = t("saving");
-    saveTimer = setTimeout(async () => {
-      cur.updatedAt = Date.now();
-      await put("maps", cur);
-      $("#map-status").textContent = t("savedLocal");
-      if (snapshot && Date.now() - lastSnapshot > 60000) await snapshotNow();
-    }, 400);
+    saveTimer = setTimeout(flushMapSave, 400);
+  }
+  async function flushMapSave() {
+    clearTimeout(saveTimer);
+    const pending = pendingMapSave;
+    if (!pending) return;
+    pendingMapSave = null;
+    pending.snap.map.updatedAt = Date.now();
+    try {
+      const stored = await get("maps", pending.snap.id);
+      if (!stored) return; /* 已删除不复活 */
+      await put("maps", pending.snap.map);
+      if (cur && cur.id === pending.snap.id) {
+        cur.updatedAt = pending.snap.map.updatedAt;
+        $("#map-status").textContent = t("savedLocal");
+        if (pending.snapshot && Date.now() - lastSnapshot > 60000) await snapshotNow();
+      }
+    } catch (e) {
+      if (cur && cur.id === pending.snap.id)
+        $("#map-status").textContent = t("saveFailed", e.message || e);
+    }
   }
   async function snapshotNow(label) {
     lastSnapshot = Date.now();
@@ -417,15 +445,18 @@ if (typeof document !== "undefined") (() => {
     input.addEventListener("pointerdown", (e) => e.stopPropagation());
   }
   function addChild() {
+    if (!cur) return;
     const node = C.addChild(cur.root, selected, t("newNode"));
     if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
   }
   function addSibling() {
+    if (!cur) return;
     const node = C.addSibling(cur.root, selected, t("newNode"));
     if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
     else addChild();
   }
   function removeSelected() {
+    if (!cur) return;
     const hit = C.find(cur.root, selected);
     if (!hit || !hit.parent) return;
     const parentId = hit.parent.id;
@@ -536,6 +567,10 @@ if (typeof document !== "undefined") (() => {
     }, { passive: false });
     document.addEventListener("keydown", (e) => {
       if ($("#map-editor").hidden || !cur || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      /* Tab/Enter/Delete 只在节点/画布聚焦时是导图快捷键，工具栏按钮上保留原生焦点导航 */
+      const ae = document.activeElement;
+      const inStage = ae === document.body || ae.closest("#map-stage");
+      if (!inStage && ["Tab", "Enter", "Delete", "Backspace", "F2", "Home", "End"].includes(e.key)) return;
       if (e.key === "Tab") { e.preventDefault(); addChild(); }
       else if (e.key === "Enter") { e.preventDefault(); addSibling(); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); }
@@ -581,6 +616,7 @@ if (typeof document !== "undefined") (() => {
       if (title && title.trim()) { cur.title = title.trim(); $("#map-title").textContent = cur.title; scheduleSave(false); }
     });
     $("#map-book").addEventListener("change", async (e) => {
+      if (!cur) return;
       cur.bookId = e.target.value;
       cur.bookTitle = e.target.selectedOptions[0].textContent.replace(/^[《“]|[》”]$/g, "");
       if (!cur.bookId) cur.bookTitle = "";
@@ -603,6 +639,7 @@ if (typeof document !== "undefined") (() => {
   }
 
   function show(viewName, mapId) {
+    flushMapSave(); /* 离开编辑器前落盘未保存改动 */
     document.body.classList.remove("reading");
     $("#home").hidden = true;
     $("#reader").hidden = true;
