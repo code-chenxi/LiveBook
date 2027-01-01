@@ -1142,7 +1142,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const pop = $("#anno-pop");
     pop.hidden = false;
     pop.style.left = Math.max(8, Math.min(window.innerWidth - 330, clientX - 150)) + "px";
-    pop.style.top = Math.min(window.innerHeight - 240, clientY + 12) + "px";
+    pop.style.top = Math.max(8, Math.min(window.innerHeight - 240, clientY + 12)) + "px";
     $("#anno-pop-quote").textContent = a.quote || a.text || "";
     $("#anno-pop-comment").value = a.comment || "";
     $("#anno-pop-save").onclick = async () => {
@@ -1702,8 +1702,11 @@ const LB = typeof document !== "undefined" ? (() => {
     const dataPage = $("#data"); if (dataPage) dataPage.hidden = true;
     document.body.classList.toggle("reading", view === "book");
     if (view !== "library") closeBookDetail(false);
-    document.querySelectorAll(".topnav a").forEach((a) =>
-      a.classList.toggle("active", a.dataset.nav === (view === "library" || view === "book" ? "library" : "docs")));
+    document.querySelectorAll(".topnav a").forEach((a) => {
+      const on = a.dataset.nav === (view === "library" || view === "book" ? "library" : "docs");
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     if (view === "library") {
       document.title = t("navLibrary") + " · LiveBook";
       renderLibrary().catch((e) => { $("#book-empty").hidden = false; $("#book-empty").textContent = t("listLoadFailed", e.message); });

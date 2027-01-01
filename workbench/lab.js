@@ -801,8 +801,11 @@ if (typeof document !== "undefined") (() => {
       $("#" + id).hidden = true;
     $("#labs").hidden = viewName !== "list";
     $("#lab-editor").hidden = viewName !== "editor";
-    document.querySelectorAll(".topnav a").forEach((a) =>
-      a.classList.toggle("active", a.dataset.nav === "lab"));
+    document.querySelectorAll(".topnav a").forEach((a) => {
+      const on = a.dataset.nav === "lab";
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     if (viewName === "list") {
       document.title = t("labsTitle") + " · LiveBook";
       renderList().catch((e) => {
