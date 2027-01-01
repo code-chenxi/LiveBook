@@ -119,14 +119,20 @@ const MindmapCore = (() => {
     const nums = o.numbering ? numberingMap(root) : new Map();
     const pos = new Map();
     const visible = (n) => (n.collapsed ? [] : n.children);
+    /* 带原文页码徽标的节点多一行徽标高，布局预留不与兄弟重叠 */
+    const sizeOf = (n, depth) => {
+      const size = nodeSize(n.text, depth, nums.get(n.id));
+      if (n.src && n.src.page) size.h += 27;
+      return size;
+    };
     function height(n, depth) {
       const kids = visible(n);
-      const own = nodeSize(n.text, depth, nums.get(n.id)).h + GAP_Y;
+      const own = sizeOf(n, depth).h + GAP_Y;
       return kids.length ? Math.max(own, kids.reduce((sum, c) => sum + height(c, depth + 1), 0)) : own;
     }
     function place(n, depth, top, branch, side) {
       const h = height(n, depth);
-      const size = nodeSize(n.text, depth, nums.get(n.id));
+      const size = sizeOf(n, depth);
       const x = side < 0 ? -(depth * COL) : depth * COL;
       pos.set(n.id, { x, y: top + h / 2 - size.h / 2, w: size.w, h: size.h, depth, branch, side, number: nums.get(n.id) || "" });
       let y = top;
@@ -167,12 +173,32 @@ const MindmapCore = (() => {
     if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, h: 0 };
     return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
   }
+  /* 节点原文来源（批注生成导图时写入的可选字段）：只认 bookId/page/annoId，
+     旧节点没有此字段返回 null，导入/导出/备份都原样保留 */
+  function normalizeSrc(src) {
+    if (!src || typeof src !== "object" || !src.bookId) return null;
+    const out = { bookId: String(src.bookId) };
+    const page = parseInt(src.page, 10);
+    if (page > 0) out.page = page;
+    if (src.annoId) out.annoId = String(src.annoId);
+    return out;
+  }
+  /* 来源 -> 书籍深链（跳页 + 批注闪烁定位） */
+  function srcHref(src) {
+    const v = normalizeSrc(src);
+    if (!v) return "";
+    let href = "#/book/" + encodeURIComponent(v.bookId);
+    const params = [];
+    if (v.page) params.push("page=" + v.page);
+    if (v.annoId) params.push("anno=" + encodeURIComponent(v.annoId));
+    return params.length ? href + "?" + params.join("&") : href;
+  }
   /* 大纲行（幕布式）：可见节点按树序，带层级与折叠状态 */
   function outlineRows(root) {
     const rows = [];
     const nums = numberingMap(root);
     const walk = (n, depth, branch) => {
-      rows.push({ id: n.id, text: n.text, depth, branch, number: nums.get(n.id) || "", collapsed: !!n.collapsed, hasChildren: n.children.length > 0, childCount: n.children.length });
+      rows.push({ id: n.id, text: n.text, depth, branch, number: nums.get(n.id) || "", collapsed: !!n.collapsed, hasChildren: n.children.length > 0, childCount: n.children.length, src: normalizeSrc(n.src) });
       if (!n.collapsed) n.children.forEach((c, i) => walk(c, depth + 1, depth === 0 ? i : branch));
     };
     if (root) walk(root, 0, -1);
@@ -368,7 +394,8 @@ const MindmapCore = (() => {
         : stage ? mixHex(color, bg, dark ? 0.24 : 0.1)
         : (dark ? "#1b1b1f" : "#ffffff");
       const fs = isRoot ? 16.5 : stage ? 14.5 : 13.5;
-      const label = (p.number ? p.number + "  " : "") + String(n.text || "");
+      const label = (p.number ? p.number + "  " : "") + String(n.text || "") +
+        (n.src && n.src.page ? "  · p." + n.src.page : "");
       const lines = wrapExportText(label, p.w - (isRoot ? 40 : 28), fs);
       const lineH = fs * 1.45;
       const cx = p.x + p.w / 2 + ox, cy = p.y + p.h / 2 + oy;
@@ -405,7 +432,10 @@ const MindmapCore = (() => {
       for (const c of kids) { const v = walk(c, depth + 1); if (!v) return null; children.push(v); }
       let id = typeof n.id === "string" && n.id && !seen.has(n.id) ? n.id : uid();
       seen.add(id);
-      return { id, text: n.text.slice(0, 500), collapsed: !!n.collapsed, children };
+      const out = { id, text: n.text.slice(0, 500), collapsed: !!n.collapsed, children };
+      const src = normalizeSrc(n.src);
+      if (src) out.src = src;
+      return out;
     };
     return walk(raw, 0);
   }
@@ -495,7 +525,7 @@ const MindmapCore = (() => {
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit, THEMES, themeColor, themeRoot, normalizeSettings, numberingMap, layoutBounds, buildExportSvg, pngScale, wrapExportText };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, pickDropTarget, subtreeIds, edgePanDelta, clampZoom, makeSaveSnapshot, normalizeSrc, srcHref, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview, thumbTextFit, THEMES, themeColor, themeRoot, normalizeSettings, numberingMap, layoutBounds, buildExportSvg, pngScale, wrapExportText };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -806,7 +836,7 @@ if (typeof document !== "undefined") (() => {
       nodes += `<div class="mm-node${tier}${p.side < 0 ? " side-left" : ""}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
         tabindex="0" role="treeitem" aria-selected="${n.id === selected}" aria-label="${esc((p.number ? p.number + " " : "") + n.text)}"
         style="${nodeStyle}" title="${esc(n.text)}">
-        ${p.number ? `<span class="mm-number" aria-hidden="true">${esc(p.number)}</span>` : ""}<span class="mm-text">${esc(n.text)}</span>
+        ${p.number ? `<span class="mm-number" aria-hidden="true">${esc(p.number)}</span>` : ""}<span class="mm-text">${esc(n.text)}</span>${n.src && n.src.page ? `<a class="mm-src" href="${esc(C.srcHref(n.src))}" aria-label="${esc(t("nodeSrcJump", n.src.page))}" title="${esc(t("nodeSrcJump", n.src.page))}">${ic("bookOpen")}<span>${esc(t("annoPageShort", n.src.page))}</span></a>` : ""}
         ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!n.collapsed}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
       </div>`;
     };
@@ -818,7 +848,7 @@ if (typeof document !== "undefined") (() => {
       el.addEventListener("pointerdown", (e) => startDrag(e, el));
       el.addEventListener("dblclick", () => startEdit(el.dataset.id));
     });
-    world.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
+    world.querySelectorAll("[data-toggle], .mm-src").forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
     renderOutline();
     updateUndoButtons();
     world.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
@@ -923,7 +953,7 @@ if (typeof document !== "undefined") (() => {
   let cancelActiveDrag = null;
   function startDrag(e, el) {
     if (e.button !== 0 || activePointer !== null) return;
-    if (e.target.closest(".mm-toggle, .mm-edit")) return;
+    if (e.target.closest(".mm-toggle, .mm-edit, .mm-src")) return;
     activePointer = e.pointerId;
     const id = el.dataset.id;
     const hit = C.find(cur.root, id);
@@ -1096,6 +1126,7 @@ if (typeof document !== "undefined") (() => {
           ? `<button type="button" class="mm-outline-toggle" data-outline-toggle="${r.id}" aria-label="${r.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!r.collapsed}">${ic(r.collapsed ? "chevronRight" : "chevronDown")}</button>`
           : `<span class="mm-outline-dot" aria-hidden="true"></span>`}
         <button type="button" class="mm-outline-text" data-outline-pick="${r.id}">${showNum && r.number ? `<span class="mm-outline-number">${esc(r.number)}</span>` : ""}${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="mm-outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
+        ${r.src && r.src.page ? `<a class="mm-outline-src" href="${esc(C.srcHref(r.src))}" aria-label="${esc(t("nodeSrcJump", r.src.page))}">${ic("bookOpen")}<span>${esc(t("annoPageShort", r.src.page))}</span></a>` : ""}
         <button type="button" class="mm-outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}">${ic("plus")}</button>
       </div>`).join("");
     list.querySelectorAll("[data-outline-pick]").forEach((b) => b.addEventListener("click", () => {
@@ -1251,7 +1282,12 @@ if (typeof document !== "undefined") (() => {
     if (!hit) return;
     select(id);
     const menu = $("#map-context");
+    const src = C.normalizeSrc(hit.node.src);
     const items = [
+      ...(src && src.page
+        ? [{ icon: "bookOpen", label: t("nodeSrcJump", src.page),
+             run: () => { location.hash = C.srcHref(src); } }]
+        : []),
       { icon: "child", label: t("addChildHere"), run: () => addChild() },
       ...(hit.parent ? [{ icon: "sibling", label: t("addSiblingHere"), run: () => addSibling() }] : []),
       { icon: "pencil", label: t("editNode"), run: () => startEdit(id) },
