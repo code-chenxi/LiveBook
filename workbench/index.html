@@ -101,6 +101,7 @@
     <div class="reader-bar reader-bar-top">
       <a class="back reader-back" href="#/library" aria-label="返回书架" data-i18n-aria="backLibraryAria">‹</a>
       <h1 id="book-title">加载中…</h1>
+      <button id="toggle-search" type="button" class="reader-icon-btn" aria-label="书内搜索" data-i18n-aria="bookSearch">🔍</button>
       <button id="toggle-outline" type="button" class="reader-icon-btn" data-i18n="outline" aria-pressed="false">目录</button>
       <button id="toggle-notes" type="button" class="reader-icon-btn" data-i18n="notes" aria-pressed="false">笔记</button>
     </div>
@@ -112,6 +113,20 @@
     </div>
   </div>
   <div id="reader-progress-line" class="reader-progress-line" aria-hidden="true"><span id="reader-progress-fill"></span></div>
+  <div id="ocr-progress" class="ocr-progress" aria-live="polite" hidden></div>
+  <section id="book-search" class="book-search" hidden aria-label="书内搜索" data-i18n-aria="bookSearch">
+    <div class="book-search-row">
+      <input id="book-search-input" type="search" placeholder="🔍 搜索全书…" data-i18n-ph="bookSearchPh" autocomplete="off">
+      <button id="book-search-go" type="button" class="primary-btn" data-i18n="search">搜索</button>
+      <button id="book-search-close" type="button" class="reader-icon-btn" aria-label="关闭" data-i18n-aria="close">×</button>
+    </div>
+    <p id="book-search-status" class="muted book-search-status" aria-live="polite"></p>
+    <div class="book-search-actions">
+      <button id="book-search-ocr" type="button" class="mini" hidden></button>
+      <button id="book-search-cancel" type="button" class="mini" data-i18n="cancel" hidden>取消</button>
+    </div>
+    <div id="book-search-results" class="book-search-results"></div>
+  </section>
   <div class="reader-layout">
     <aside id="outline-panel" class="reader-side outline-panel" hidden>
       <div class="reader-side-head">

@@ -453,14 +453,19 @@ if (typeof document !== "undefined") (() => {
   function writeRows(dbName, store, rows, clear) {
     return new Promise(async (res, rej) => {
       /* 库可能还不存在（从未打开过对应模块）：按一至三期 schema 建好再写 */
-      const req = indexedDB.open(dbName, 1);
+      /* library 库已升 v2（ocrPages OCR 缓存），这里打开版本必须同步，
+         否则 VersionError；OCR 缓存是派生数据，不进备份 */
+      const req = indexedDB.open(dbName, dbName === DBS.library.name ? 2 : 1);
       req.onupgradeneeded = () => {
         const d = req.result;
         if (dbName === DBS.library.name) {
-          d.createObjectStore("books", { keyPath: "id" });
-          d.createObjectStore("files", { keyPath: "id" });
-          d.createObjectStore("notes", { keyPath: "bookId" });
-          d.createObjectStore("annotations", { keyPath: "id" }).createIndex("bookId", "bookId");
+          if (!d.objectStoreNames.contains("books")) d.createObjectStore("books", { keyPath: "id" });
+          if (!d.objectStoreNames.contains("files")) d.createObjectStore("files", { keyPath: "id" });
+          if (!d.objectStoreNames.contains("notes")) d.createObjectStore("notes", { keyPath: "bookId" });
+          if (!d.objectStoreNames.contains("annotations"))
+            d.createObjectStore("annotations", { keyPath: "id" }).createIndex("bookId", "bookId");
+          if (!d.objectStoreNames.contains("ocrPages"))
+            d.createObjectStore("ocrPages", { keyPath: "id" }).createIndex("bookId", "bookId");
         } else if (dbName === DBS.mindmaps.name) {
           d.createObjectStore("maps", { keyPath: "id" });
           d.createObjectStore("versions", { keyPath: "id" }).createIndex("mapId", "mapId");
@@ -516,6 +521,7 @@ if (typeof document !== "undefined") (() => {
       await writeRows(DBS.library.name, "notes", plan.write.notes, clear);
       await writeRows(DBS.library.name, "annotations", plan.write.annotations, clear);
       await writeRows(DBS.library.name, "books", plan.write.books, clear);
+      if (clear) await writeRows(DBS.library.name, "ocrPages", [], true); /* 替换后旧 OCR 缓存清掉防串书 */
       await writeRows(DBS.mindmaps.name, "versions", plan.write.versions, clear);
       await writeRows(DBS.mindmaps.name, "maps", plan.write.maps, clear);
       await writeRows(DBS.labs.name, "runs", plan.write.runs, clear);

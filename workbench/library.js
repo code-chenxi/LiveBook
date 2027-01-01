@@ -459,13 +459,84 @@ const LibraryCore = (() => {
   function extractBookMetaOcr(text) {
     return { isbn: extractIsbnOcr(text), publisher: extractPublisherOcr(text) };
   }
+  /* ---------- 扫描页 OCR 词框 / 队列 / 书内搜索（纯逻辑） ----------
+     词框坐标统一存相对页分数（0~1），缩放后仍对齐原文，
+     与批注 rects 同一套坐标，划线高亮直接复用。 */
+  function ocrWordsFromData(data, canvasW, canvasH) {
+    if (!data || !canvasW || !canvasH) return [];
+    const round4 = (v) => Math.round(v * 10000) / 10000;
+    const convert = (list) => (list || []).map((w) => {
+      const b = w.bbox || {};
+      const text = String(w.text || "").trim();
+      if (!text || b.x1 <= b.x0 || b.y1 <= b.y0) return null;
+      if (w.confidence != null && w.confidence < 25) return null; /* 低置信多为噪点 */
+      return { t: text,
+        x: round4(Math.max(0, b.x0 / canvasW)), y: round4(Math.max(0, b.y0 / canvasH)),
+        w: round4(Math.min(1, (b.x1 - b.x0) / canvasW)),
+        h: round4(Math.min(1, (b.y1 - b.y0) / canvasH)),
+        c: w.confidence == null ? null : Math.round(w.confidence) };
+    }).filter(Boolean);
+    const words = convert(data.words);
+    if (words.length >= 3) return words;
+    const lines = convert(data.lines); /* 词框太少时退到行框，至少能整行选 */
+    return lines.length > words.length ? lines : words;
+  }
+  /* 懒 OCR 队列计划：当前页优先，再邻近页；已缓存/已失败/越界跳过。
+     只做当前页 ±1，不整本书一次性 OCR 卡死阅读。 */
+  function ocrQueuePlan(current, total, cached, failed) {
+    const skip = new Set([...(cached || []), ...(failed || [])]);
+    return [current, current + 1, current - 1]
+      .filter((p) => p >= 1 && p <= total && !skip.has(p));
+  }
+  const needsOcr = (hasText, cached) => !hasText && !cached;
+  /* 书内搜索：pages=[{page,text}]，返回每页首个命中摘要与命中次数 */
+  function searchPages(pages, query, cap) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return [];
+    const out = [];
+    for (const { page, text } of pages || []) {
+      const s = String(text || "");
+      const lower = s.toLowerCase();
+      let count = 0, at = -1, from = 0;
+      for (;;) {
+        const hit = lower.indexOf(q, from);
+        if (hit < 0) break;
+        if (at < 0) at = hit;
+        count++; from = hit + q.length;
+      }
+      if (!count) continue;
+      const start = Math.max(0, at - 28), end = Math.min(s.length, at + q.length + 42);
+      out.push({ page, count,
+        snippet: (start > 0 ? "…" : "") + s.slice(start, end).replace(/\s+/g, " ") +
+          (end < s.length ? "…" : "") });
+      if (out.length >= (cap || 200)) break;
+    }
+    return out;
+  }
+  /* 搜索命中在 OCR 词框上的矩形：词框拼起来找查询串（中文常一字一框），
+     返回覆盖命中的词框矩形，用于跳页后闪烁定位 */
+  function matchWordRects(words, query) {
+    const q = String(query || "").replace(/\s+/g, "").toLowerCase();
+    if (!q || !words || !words.length) return [];
+    let joined = "";
+    const spans = words.map((w) => {
+      const text = String(w.t || "").replace(/\s+/g, "").toLowerCase();
+      const span = { start: joined.length, end: joined.length + text.length, word: w };
+      joined += text;
+      return span;
+    });
+    const at = joined.indexOf(q);
+    if (at < 0) return [];
+    return spans.filter((sp) => sp.end > at && sp.start < at + q.length)
+      .map((sp) => ({ x: sp.word.x, y: sp.word.y, w: sp.word.w, h: sp.word.h }));
+  }
   const COLORS = {
     yellow: { label: "黄", css: "rgba(255,213,79,.45)", rgb: [1, 0.84, 0.31] },
     green: { label: "绿", css: "rgba(129,199,132,.45)", rgb: [0.51, 0.78, 0.52] },
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, searchPages, matchWordRects, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -491,14 +562,22 @@ const LB = typeof document !== "undefined" ? (() => {
   let dbp = null;
   function db() {
     if (!dbp) dbp = new Promise((res, rej) => {
-      const req = indexedDB.open("livebook-library", 1);
+      /* v2 新增 ocrPages（扫描页 OCR 缓存，派生数据可再生）；
+         旧 store 原样保留，升级兼容已有书籍/笔记/批注 */
+      const req = indexedDB.open("livebook-library", 2);
       req.onupgradeneeded = () => {
         const d = req.result;
-        d.createObjectStore("books", { keyPath: "id" });
-        d.createObjectStore("files", { keyPath: "id" });
-        d.createObjectStore("notes", { keyPath: "bookId" });
-        const a = d.createObjectStore("annotations", { keyPath: "id" });
-        a.createIndex("bookId", "bookId");
+        if (!d.objectStoreNames.contains("books")) d.createObjectStore("books", { keyPath: "id" });
+        if (!d.objectStoreNames.contains("files")) d.createObjectStore("files", { keyPath: "id" });
+        if (!d.objectStoreNames.contains("notes")) d.createObjectStore("notes", { keyPath: "bookId" });
+        if (!d.objectStoreNames.contains("annotations")) {
+          const a = d.createObjectStore("annotations", { keyPath: "id" });
+          a.createIndex("bookId", "bookId");
+        }
+        if (!d.objectStoreNames.contains("ocrPages")) {
+          const o = d.createObjectStore("ocrPages", { keyPath: "id" });
+          o.createIndex("bookId", "bookId");
+        }
       };
       req.onsuccess = () => res(req.result);
       req.onerror = () => rej(req.error);
@@ -526,6 +605,24 @@ const LB = typeof document !== "undefined" ? (() => {
       req.onsuccess = () => res(req.result.sort((a, b) => a.page - b.page || a.createdAt - b.createdAt));
       req.onerror = () => rej(req.error);
     });
+  }
+
+  /* OCR 缓存：id=bookId:page，存全文与词框（相对页分数） */
+  const ocrCacheId = (bookId, page) => bookId + ":" + page;
+  const getOcrCache = (bookId, page) =>
+    get("ocrPages", ocrCacheId(bookId, page)).catch(() => null);
+  async function ocrCachePages(bookId) {
+    try {
+      const d = await db();
+      return await new Promise((res, rej) => {
+        const req = d.transaction("ocrPages").objectStore("ocrPages").index("bookId").getAll(bookId);
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    } catch (_) { return []; }
+  }
+  async function deleteOcrCache(bookId) {
+    for (const r of await ocrCachePages(bookId)) await del("ocrPages", r.id).catch(() => {});
   }
 
   /* ---------- CDN 库懒加载 ---------- */
@@ -832,21 +929,15 @@ const LB = typeof document !== "undefined" ? (() => {
         if (text.replace(/\s/g, "").length >= 20) {
           texts.push(text); merge(); continue; /* 有文字层，OCR 同一页不会更好 */
         }
-        const worker = await getOcrWorker((m) => {
+        /* 与阅读划线/提取/书内搜索共用 OCR 缓存：识别过的页直接用 */
+        const record = await runOcrPage(doc, detail.book.id, p, (m) => {
           if (!alive()) return;
           if (m.status === "recognizing text")
             setDetailStatus(t("metaOcrPct", p, Math.round(m.progress * 100)));
           else if (m.progress != null)
             setDetailStatus(t("metaOcrPreparing", Math.round(m.progress * 100)));
         });
-        const base = page.getViewport({ scale: 1 });
-        const scale = Math.min(2.5, 2000 / Math.max(1, base.width));
-        const vp = page.getViewport({ scale });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-        const { data } = await worker.recognize(canvas);
-        texts.push(data.text || "");
+        texts.push(record.text || "");
         merge();
       }
       await doc.destroy().catch(() => {});
@@ -930,6 +1021,7 @@ const LB = typeof document !== "undefined" ? (() => {
       if (!confirm(t("deleteBookConfirm", displayTitle(book)))) return;
       await del("books", book.id); await del("files", book.id); await del("notes", book.id);
       for (const a of await annotationsOf(book.id)) await del("annotations", a.id);
+      await deleteOcrCache(book.id);
       closeBookDetail(false);
       renderLibrary();
     });
@@ -1316,6 +1408,14 @@ const LB = typeof document !== "undefined" ? (() => {
         textContentSource: textContent, container: textLayer, viewport: vp, textDivs: [],
       }).promise;
       if (stale()) return;
+    } else if (!hasText) {
+      /* 扫描页：有 OCR 缓存直接铺可选中词框层；没有则后台懒 OCR 当前页及邻近页 */
+      const record = await getOcrCache(cur.book.id, pageNum);
+      if (stale()) return;
+      if (record && record.words && record.words.length) {
+        renderOcrLayer(wrap, record);
+        if (pageNum === cur.page) updateScanHint();
+      } else scheduleOcrAround();
     }
     renderHighlights();
     updatePageUi();
@@ -1548,6 +1648,132 @@ const LB = typeof document !== "undefined" ? (() => {
     }
     return ocrWorker;
   }
+  /* 单页 OCR 并缓存：渲染成图 -> Tesseract 词框 -> 存 IndexedDB。
+     已缓存直接返回；有文字层的页调用方先判断，不进这里。 */
+  async function runOcrPage(doc, bookId, pageNum, onProgress) {
+    const cached = await getOcrCache(bookId, pageNum);
+    if (cached) return cached;
+    const page = await doc.getPage(pageNum);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.5, 2000 / Math.max(1, base.width));
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    const worker = await getOcrWorker(onProgress);
+    const { data } = await worker.recognize(canvas);
+    const record = { id: ocrCacheId(bookId, pageNum), bookId, page: pageNum,
+      text: (data.text || "").trim(),
+      words: C.ocrWordsFromData(data, canvas.width, canvas.height),
+      createdAt: Date.now(), v: 1 };
+    await put("ocrPages", record).catch(() => { /* 缓存写失败不阻断使用 */ });
+    return record;
+  }
+  /* OCR 词框 -> 可选中文字层：透明 span 按词框定位，字号按框高、
+     横向缩放贴合框宽，选区矩形即词框，划线批注与文字层书同一套流程 */
+  const measureCtx = typeof document !== "undefined"
+    ? document.createElement("canvas").getContext("2d") : null;
+  function renderOcrLayer(wrap, record) {
+    if (!wrap || !record || !record.words || !record.words.length) return;
+    const layer = wrap.querySelector(".textLayer");
+    if (!layer) return;
+    const H = wrap.clientHeight || parseFloat(wrap.style.height) || 0;
+    const W = wrap.clientWidth || parseFloat(wrap.style.width) || 0;
+    if (!H || !W) return;
+    layer.innerHTML = "";
+    layer.classList.add("ocr-layer");
+    let lastY = null;
+    for (const w of record.words) {
+      if (lastY !== null && Math.abs(w.y - lastY) > w.h * 0.6)
+        layer.appendChild(document.createElement("br"));
+      else if (lastY !== null) layer.appendChild(document.createTextNode(" "));
+      const span = document.createElement("span");
+      span.textContent = w.t;
+      const fontPx = Math.max(6, w.h * H * 0.95);
+      span.style.left = w.x * 100 + "%";
+      span.style.top = w.y * 100 + "%";
+      span.style.fontSize = fontPx + "px";
+      span.style.lineHeight = "1";
+      if (measureCtx) {
+        measureCtx.font = fontPx + "px sans-serif";
+        const textW = measureCtx.measureText(w.t).width;
+        if (textW > 0) {
+          const sx = Math.max(0.3, Math.min(3, (w.w * W) / textW));
+          span.style.transform = `scaleX(${sx})`;
+          span.style.transformOrigin = "0 0";
+        }
+      }
+      layer.appendChild(span);
+      lastY = w.y;
+    }
+  }
+  /* 懒 OCR 队列：打开扫描页后台识别当前页及邻近页（±1），逐页串行，
+     小进度丸不遮挡阅读；失败本会话不重试；切书后排队任务作废 */
+  const ocrQueue = [];
+  const ocrFailedSession = new Set();
+  let ocrQueueRunning = false, ocrScheduleTimer = null;
+  function setOcrProgress(msg) {
+    const el = $("#ocr-progress");
+    if (!el) return;
+    el.hidden = !msg;
+    if (msg) el.textContent = msg;
+  }
+  function scheduleOcrAround() {
+    if (!cur) return;
+    clearTimeout(ocrScheduleTimer);
+    ocrScheduleTimer = setTimeout(async () => {
+      if (!cur || document.hidden) return;
+      const bookId = cur.book.id, doc = cur.doc, center = cur.page;
+      const cachedPages = (await ocrCachePages(bookId)).map((r) => r.page);
+      if (!cur || cur.book.id !== bookId) return;
+      const failed = [...ocrFailedSession]
+        .filter((k) => k.startsWith(bookId + ":")).map((k) => +k.split(":")[1]);
+      for (const p of C.ocrQueuePlan(center, doc.numPages, cachedPages, failed)) {
+        if (cur.textPages.get(p) === true) continue; /* 有文字层不跑 OCR */
+        if (!ocrQueue.some((j) => j.bookId === bookId && j.page === p))
+          ocrQueue.push({ bookId, doc, page: p });
+      }
+      processOcrQueue();
+    }, 450);
+  }
+  async function processOcrQueue() {
+    if (ocrQueueRunning) return;
+    ocrQueueRunning = true;
+    try {
+      while (ocrQueue.length) {
+        const job = ocrQueue.shift();
+        if (!cur || cur.book.id !== job.bookId) continue; /* 切书作废 */
+        if (document.hidden) { ocrQueue.unshift(job); break; }
+        try {
+          const page = await job.doc.getPage(job.page);
+          const text = C.textItemsToText((await page.getTextContent()).items);
+          if (text.replace(/\s/g, "").length >= 20) {
+            cur.textPages.set(job.page, true);
+            continue; /* 有文字层不跑 OCR */
+          }
+          cur.textPages.set(job.page, false);
+          setOcrProgress(t("ocrBgProgress", job.page, 0));
+          const record = await runOcrPage(job.doc, job.bookId, job.page, (m) => {
+            if (m.status === "recognizing text")
+              setOcrProgress(t("ocrBgProgress", job.page, Math.round(m.progress * 100)));
+          });
+          const wrap = document.querySelector(
+            `#pdf-stage .page-wrap[data-page="${job.page}"]`);
+          if (wrap && cur && cur.book.id === job.bookId) renderOcrLayer(wrap, record);
+          if (cur && job.page === cur.page) updateScanHint();
+        } catch (_) {
+          ocrFailedSession.add(job.bookId + ":" + job.page);
+        }
+      }
+    } finally {
+      ocrQueueRunning = false;
+      setOcrProgress("");
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && ocrQueue.length) processOcrQueue();
+    else if (!document.hidden) scheduleOcrAround();
+  });
   async function extractText() {
     if (!cur) return;
     const panel = $("#ocr-panel");
@@ -1563,19 +1789,18 @@ const LB = typeof document !== "undefined" ? (() => {
         status.textContent = t("extractDone", cur.page);
         return;
       }
-      status.textContent = t("ocrNoTextLayer");
-      const worker = await getOcrWorker((m) => {
+      const cached = await getOcrCache(cur.book.id, cur.page);
+      status.textContent = cached ? t("ocrFromCache") : t("ocrNoTextLayer");
+      const record = await runOcrPage(cur.doc, cur.book.id, cur.page, (m) => {
         if (m.status === "recognizing text")
           status.textContent = t("ocrRecognizing", Math.round(m.progress * 100));
         else if (m.status && m.progress != null)
           status.textContent = t("ocrPreparing", m.status, Math.round(m.progress * 100));
       });
-      const vp = page.getViewport({ scale: 2.5 });
-      const c = document.createElement("canvas");
-      c.width = vp.width; c.height = vp.height;
-      await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-      const { data } = await worker.recognize(c);
-      out.value = (data.text || "").trim();
+      out.value = record.text;
+      const wrap = document.querySelector(
+        `#pdf-stage .page-wrap[data-page="${cur.page}"]`);
+      if (wrap) renderOcrLayer(wrap, record);
       status.textContent = out.value ? t("ocrDone", cur.page) : t("ocrNoResult");
     } catch (e) {
       status.textContent = t("extractFailed", e.message);
@@ -1641,6 +1866,117 @@ const LB = typeof document !== "undefined" ? (() => {
       ? window.LiveBookRenderMarkdown(md).html
       : `<p class="muted">${t("noNote")}</p>`;
   }
+  /* ---------- 书内搜索 ----------
+     有文字层页直接搜；扫描页搜已 OCR 缓存；未 OCR 页如实标覆盖，
+     用户手动触发才逐页 OCR 继续搜（可取消），不自动整本 OCR。 */
+  const bookSearch = { token: 0, missing: [], query: "" };
+  function setBookSearch(open) {
+    $("#book-search").hidden = !open;
+    if (open) { closePanels(); $("#book-search-input").focus(); }
+    else bookSearch.token++; /* 关闭即取消进行中的搜索/OCR */
+  }
+  async function gatherSearchTexts(token, onProgress) {
+    const texts = [], missing = [];
+    const cached = new Map((await ocrCachePages(cur.book.id)).map((r) => [r.page, r]));
+    for (let p = 1; p <= cur.doc.numPages; p++) {
+      if (token !== bookSearch.token || !cur) return null;
+      if (cached.has(p)) { texts.push({ page: p, text: cached.get(p).text }); continue; }
+      const page = await cur.doc.getPage(p);
+      const text = C.textItemsToText((await page.getTextContent()).items);
+      if (text.replace(/\s/g, "").length >= 20) texts.push({ page: p, text });
+      else missing.push(p);
+      if (p % 20 === 0 && onProgress) onProgress(p);
+    }
+    return { texts, missing };
+  }
+  function renderSearchResults(results, searched, total, missing) {
+    const status = $("#book-search-status");
+    status.textContent = (results.length
+      ? t("bookSearchDone", results.length, searched, total)
+      : t("bookSearchNone", searched, total)) +
+      (missing.length ? " " + t("bookSearchMissing", missing.length) : "");
+    const ocrBtn = $("#book-search-ocr");
+    ocrBtn.hidden = !missing.length;
+    if (missing.length) ocrBtn.textContent = t("bookSearchOcrBtn", missing.length);
+    $("#book-search-results").innerHTML = results.map((r) => `
+      <button type="button" class="book-search-hit" data-search-page="${r.page}">
+        <span class="book-search-page">${esc(t("annoPage", r.page))}${r.count > 1 ? " ×" + r.count : ""}</span>
+        <span class="book-search-snippet">${esc(r.snippet)}</span>
+      </button>`).join("");
+    document.querySelectorAll("[data-search-page]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const page = +btn.dataset.searchPage;
+        setBookSearch(false);
+        gotoPage(page);
+        /* 扫描页命中词框闪烁定位 */
+        const record = await getOcrCache(cur.book.id, page);
+        if (!record || !record.words) return;
+        const rects = C.matchWordRects(record.words, bookSearch.query);
+        if (!rects.length) return;
+        setTimeout(() => {
+          const wrap = document.querySelector(
+            `#pdf-stage .page-wrap[data-page="${page}"]`);
+          const layer = wrap && wrap.querySelector(".hl-layer");
+          if (!layer) return;
+          for (const r of rects) {
+            const d = document.createElement("div");
+            d.className = "search-flash";
+            d.style.left = r.x * 100 + "%"; d.style.top = r.y * 100 + "%";
+            d.style.width = r.w * 100 + "%"; d.style.height = r.h * 100 + "%";
+            layer.appendChild(d);
+            setTimeout(() => d.remove(), 2000);
+          }
+        }, 500);
+      }));
+  }
+  async function runBookSearch() {
+    if (!cur) return;
+    const query = $("#book-search-input").value.trim();
+    if (!query) return;
+    bookSearch.query = query;
+    const token = ++bookSearch.token;
+    const status = $("#book-search-status");
+    $("#book-search-cancel").hidden = false;
+    const gathered = await gatherSearchTexts(token, (p) => {
+      status.textContent = t("bookSearchWorking", p, cur.doc.numPages);
+    });
+    $("#book-search-cancel").hidden = true;
+    if (!gathered || token !== bookSearch.token) return;
+    bookSearch.missing = gathered.missing;
+    renderSearchResults(C.searchPages(gathered.texts, query),
+      gathered.texts.length, cur.doc.numPages, gathered.missing);
+  }
+  async function ocrMissingAndSearch() {
+    if (!cur || !bookSearch.missing.length) return;
+    if (!confirm(t("bookSearchOcrWarn"))) return;
+    const token = ++bookSearch.token;
+    const status = $("#book-search-status");
+    const missing = [...bookSearch.missing];
+    $("#book-search-cancel").hidden = false;
+    $("#book-search-ocr").hidden = true;
+    for (let i = 0; i < missing.length; i++) {
+      if (token !== bookSearch.token || !cur) {
+        status.textContent = t("bookSearchCancelled");
+        $("#book-search-cancel").hidden = true;
+        return;
+      }
+      const p = missing[i];
+      try {
+        await runOcrPage(cur.doc, cur.book.id, p, (m) => {
+          if (m.status === "recognizing text")
+            status.textContent = t("bookSearchOcrWorking", p, i + 1, missing.length,
+              Math.round(m.progress * 100));
+        });
+      } catch (_) { /* 单页失败跳过，继续后面的 */ }
+    }
+    $("#book-search-cancel").hidden = true;
+    if (token !== bookSearch.token) return;
+    const gathered = await gatherSearchTexts(token, null);
+    if (!gathered) return;
+    bookSearch.missing = gathered.missing;
+    renderSearchResults(C.searchPages(gathered.texts, bookSearch.query),
+      gathered.texts.length, cur.doc.numPages, gathered.missing);
+  }
   async function appendToNote(text) {
     const editor = $("#note-editor");
     const stamp = `\n\n> ${t("notePageStamp", cur.page)}\n\n${text}\n`;
@@ -1705,6 +2041,20 @@ const LB = typeof document !== "undefined" ? (() => {
     });
     pageSlider.addEventListener("change", () => gotoPage(+pageSlider.value));
     $("#toggle-outline").addEventListener("click", () => setPanel("outline", !ui.outline));
+    $("#toggle-search").addEventListener("click", () =>
+      setBookSearch($("#book-search").hidden));
+    $("#book-search-close").addEventListener("click", () => setBookSearch(false));
+    $("#book-search-go").addEventListener("click", runBookSearch);
+    $("#book-search-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runBookSearch();
+      if (e.key === "Escape") setBookSearch(false);
+    });
+    $("#book-search-ocr").addEventListener("click", ocrMissingAndSearch);
+    $("#book-search-cancel").addEventListener("click", () => {
+      bookSearch.token++;
+      $("#book-search-cancel").hidden = true;
+      $("#book-search-status").textContent = t("bookSearchCancelled");
+    });
     $("#toggle-notes").addEventListener("click", () => setPanel("notes", !ui.notes));
     /* 面板头部：目录/笔记切换（移动端互斥）与关闭；遮罩点击关闭 */
     document.querySelectorAll("[data-panel-tab]").forEach((btn) =>
