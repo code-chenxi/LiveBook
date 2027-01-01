@@ -646,7 +646,7 @@ body.reading .footer { display: none; }
 /* 导图界面重做（参考 DeskSill 交互视觉：全屏画布、分支色、层级节点、浮动条） */
 .map-editor { max-width: none; margin: 0; padding: 0; }
 .map-editor .reader-toolbar h1 { font-size: 14.5px; }
-.map-layout { display: block; position: relative; }
+.map-layout { display: flex; flex-direction: column; position: relative; }
 .map-stage {
   height: calc(100dvh - 51px - 46px); min-height: 0; border: 0; border-radius: 0;
   background:
@@ -719,7 +719,9 @@ body.reading .footer { display: none; }
 .map-editor { display: flex; flex-direction: column; height: calc(100dvh - 51px); }
 .map-editor .reader-toolbar { flex: none; flex-wrap: wrap; }
 .map-layout { flex: 1; min-height: 0; }
-.map-stage { height: 100%; }
+/* 画布用 flex 撑满而不是 height:100%：父级高度靠 flex 撑开时，
+   iOS Safari 把百分比高度解析为 0，画布塌陷一片空白（真机反馈） */
+.map-stage { flex: 1; min-height: 0; height: auto; }
 /* 顶栏窄屏：导航横向滚动而不是把语言/主题按钮挤出屏幕 */
 .topnav { overflow-x: auto; scrollbar-width: none; }
 .topnav::-webkit-scrollbar { display: none; }

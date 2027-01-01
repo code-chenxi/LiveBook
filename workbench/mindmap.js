@@ -130,11 +130,24 @@ const MindmapCore = (() => {
     const ratio = k / view.k;
     return { k, x: cx - (cx - view.x) * ratio, y: cy - (cy - view.y) * ratio };
   }
+  /* 初始视图 fit：内容居中放进画布。stage 尺寸还没布局出来（0）时返回 null，
+     调用方下一帧重试——移动端打开导图时画布高度塌陷曾导致一片空白。
+     缩放下限 0.3：大图放不下时根节点贴左上仍可见，不被推出视口。 */
+  function fitView(stageW, stageH, contentW, contentH) {
+    if (!stageW || !stageH || stageW < 10 || stageH < 10) return null;
+    const w = Math.max(1, contentW || 1), h = Math.max(1, contentH || 1);
+    const k = Math.max(0.3, Math.min(1.15, (stageW - 90) / w, (stageH - 70) / h));
+    return {
+      k,
+      x: Math.max(24, (stageW - w * k) / 2),
+      y: Math.max(24, (stageH - h * k) / 2),
+    };
+  }
   /* 自动保存快照：捕获目标导图深拷贝，切导图后定时器仍存回原导图 */
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -262,6 +275,7 @@ if (typeof document !== "undefined") (() => {
   let cur = null;      // 当前导图
   let selected = null; // 选中节点 id
   let view = { x: 60, y: 40, k: 1 };
+  let viewTouched = false; /* 用户手动平移/缩放过后，resize 不再自动 fit 抢视图 */
   let saveTimer = null, lastSnapshot = 0;
 
   async function renderBookOptions() {
@@ -281,8 +295,9 @@ if (typeof document !== "undefined") (() => {
     $("#map-title").textContent = cur.title;
     document.title = cur.title + " · LiveBook";
     await renderBookOptions();
+    viewTouched = false;
     render();
-    fit();
+    requestAnimationFrame(() => fit()); /* 等布局完成再量画布尺寸，移动端不量到 0 */
     renderVersions();
   }
   let pendingMapSave = null;
@@ -336,7 +351,8 @@ if (typeof document !== "undefined") (() => {
       cur.title = v.title;
       $("#map-title").textContent = cur.title;
       selected = cur.root.id;
-      render(); fit(); scheduleSave(false);
+      viewTouched = false;
+      render(); requestAnimationFrame(() => fit()); scheduleSave(false);
     }));
   }
 
@@ -390,15 +406,21 @@ if (typeof document !== "undefined") (() => {
       render(); scheduleSave(false);
     }));
   }
+  let fitRetries = 0;
   function fit() {
     if (!cur) return;
     const stage = $("#map-stage").getBoundingClientRect();
     const pos = C.layout(cur.root);
     const w = Math.max(...[...pos.values()].map((p) => p.x + p.w));
     const h = Math.max(...[...pos.values()].map((p) => p.y + p.h));
-    view.k = Math.max(0.3, Math.min(1.15, (stage.width - 90) / w, (stage.height - 70) / h));
-    view.x = Math.max(24, (stage.width - w * view.k) / 2);
-    view.y = Math.max(24, (stage.height - h * view.k) / 2);
+    const next = C.fitView(stage.width, stage.height, w, h);
+    if (!next) {
+      /* 画布尺寸还没出来（移动端首帧/高度塌陷）：下一帧重试，不把视图算到视口外 */
+      if (fitRetries++ < 20) requestAnimationFrame(fit);
+      return;
+    }
+    fitRetries = 0;
+    view = next;
     if ($("#map-world").children.length) applyView(); else render();
   }
   /* 选中只切换已有节点的 class，不全量 render：拖拽开始时 render 会销毁
@@ -555,6 +577,7 @@ if (typeof document !== "undefined") (() => {
         if (cancelActiveDrag) cancelActiveDrag();
         const [a, b] = [...stagePointers.values()];
         pinch = { startDist: Math.hypot(a.x - b.x, a.y - b.y), view: { ...view } };
+        viewTouched = true;
         activePointer = -1;
       }
     }, true);
@@ -583,6 +606,7 @@ if (typeof document !== "undefined") (() => {
       const sx = e.clientX - view.x, sy = e.clientY - view.y;
       const move = (ev) => {
         if (ev.pointerId !== activePointer) return;
+        viewTouched = true;
         view.x = ev.clientX - sx; view.y = ev.clientY - sy; applyView();
       };
       const done = (ev) => {
@@ -598,6 +622,7 @@ if (typeof document !== "undefined") (() => {
     });
     stage.addEventListener("wheel", (e) => {
       e.preventDefault();
+      viewTouched = true;
       const r = stage.getBoundingClientRect();
       const px = e.clientX - r.left, py = e.clientY - r.top;
       const k = C.clampZoom(view.k * (e.deltaY < 0 ? 1.1 : 0.9));
@@ -668,8 +693,15 @@ if (typeof document !== "undefined") (() => {
     $("#node-delete").addEventListener("click", removeSelected);
     $("#node-rename").addEventListener("click", () => { if (cur && selected) startEdit(selected); });
     $("#map-fit").addEventListener("click", fit);
-    $("#map-zoom-in").addEventListener("click", () => { view.k = C.clampZoom(view.k * 1.15); applyView(); });
-    $("#map-zoom-out").addEventListener("click", () => { view.k = C.clampZoom(view.k * 0.87); applyView(); });
+    $("#map-zoom-in").addEventListener("click", () => { viewTouched = true; view.k = C.clampZoom(view.k * 1.15); applyView(); });
+    $("#map-zoom-out").addEventListener("click", () => { viewTouched = true; view.k = C.clampZoom(view.k * 0.87); applyView(); });
+    /* 旋转/缩放窗口：没手动动过视图就重新 fit，根节点保持可见 */
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      if ($("#map-editor").hidden || !cur || viewTouched) return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(fit, 150);
+    });
     $("#map-export").addEventListener("click", () => exportMap(cur));
     $("#map-snapshot").addEventListener("click", async () => { if (!cur) return; await snapshotNow(t("manualSave")); $("#map-status").textContent = t("versionSaved"); });
     $("#map-history").addEventListener("click", () => {
