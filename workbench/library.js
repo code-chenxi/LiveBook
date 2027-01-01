@@ -796,7 +796,7 @@ const LB = typeof document !== "undefined" ? (() => {
     { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   /* pickTitle 的中文兜底是存量哨兵值，显示时按当前语言呈现 */
   const displayTitle = (b) => {
-    const title = C.pickTitle(b.title, b.fileName);
+    const title = C.pickTitle(b.title, b.fileName).replace(/\.pdf$/i, "");
     return title === "未命名书籍" ? t("untitledBook") : title;
   };
 
@@ -1458,7 +1458,7 @@ const LB = typeof document !== "undefined" ? (() => {
   const metaAttemptedSession = new Set(); /* 本次会话已试过补提取的书，失败不反复刷 */
   function detailCoverHtml(book, title) {
     return book.cover ? `<img alt="" src="${book.cover}">`
-      : `<span class="book-cover-fallback">${esc(title.slice(0, 1))}</span>`;
+      : `<span class="book-cover-fallback" style="--cover-hue:${C.coverHue(title)}"><span class="fallback-title">${esc(title)}</span>${book.publisher ? `<span class="fallback-publisher">${esc(book.publisher)}</span>` : ""}</span>`;
   }
   function renderBookDetail(info, noteUpdatedAt) {
     const book = detail.book;
@@ -1474,75 +1474,59 @@ const LB = typeof document !== "undefined" ? (() => {
     const noteText = info.hasNote
       ? t("noteSummary", info.noteChars) + (noteUpdatedAt ? " · " + t("noteUpdated", fmtDate(noteUpdatedAt)) : "")
       : t("noteNone");
-    const row = (label, value) => `<div class="detail-meta-row"><dt>${label}</dt><dd>${value}</dd></div>`;
-    /* 重渲染不丢正在编辑的 ISBN/出版社，也不丢键盘焦点 */
-    const prevForm = $("#book-detail-card").querySelector("[data-detail-edit-form]:not([hidden])");
-    const editing = prevForm ? { isbn: prevForm.isbn.value, publisher: prevForm.publisher.value } : null;
+    const row = (icon, label, value) =>
+      `<div class="detail-meta-row"><dt>${ic(icon)}<span>${label}</span></dt><dd>${value}</dd></div>`;
+    const ocrState = C.ocrDisplayState(book.ocr, detail.ocrCached || 0,
+      book.pages, preOcrJobs.has(book.id));
     $("#book-detail-card").innerHTML = `
       <button type="button" class="detail-close" data-detail-close aria-label="${t("close")}">${ic("x")}</button>
-      <div class="detail-cover">${detailCoverHtml(book, title)}</div>
-      <div class="detail-head">
-        <h2 id="detail-title">${esc(title)}</h2>
-        ${book.fileName && book.fileName !== title ? `<p class="detail-file">${esc(book.fileName)}</p>` : ""}
-      </div>
-      <div class="detail-progress">
-        <span class="detail-pct">${info.started ? info.pct : 0}%</span>
-        <span class="detail-progress-main">
-          <span class="detail-progress-track"><span style="width:${info.started ? info.pct : 0}%"></span></span>
+      <header class="detail-hero">
+        <div class="detail-cover">${detailCoverHtml(book, title)}</div>
+        <div class="detail-head">
+          <h2 id="detail-title">${esc(title)}</h2>
+          ${info.publisher ? `<p class="detail-publisher">${esc(info.publisher)}</p>` : ""}
+          ${info.isbn ? `<p class="detail-isbn">ISBN ${esc(info.isbn)}</p>` : ""}
+          <p class="detail-head-meta">${info.pages} ${t("pages")} · ${fmtSize(info.size)}</p>
+        </div>
+      </header>
+      <section class="detail-progress" aria-label="${esc(progressText)}">
+        <div class="detail-progress-row">
+          <span class="detail-pct">${info.started ? info.pct : 0}%</span>
           <span class="detail-progress-text">${progressText}</span>
-        </span>
-      </div>
-      <div class="detail-meta-wrap">
+        </div>
+        <span class="detail-progress-track"><span style="width:${info.started ? info.pct : 0}%"></span></span>
+      </section>
+      <section class="detail-meta-wrap">
         <dl class="detail-meta">
-          ${row(ic("file") + t("detailPages"), info.pages + " " + t("pages"))}
-          ${row(ic("drive") + t("detailSize"), fmtSize(info.size))}
-          ${row(ic("calendar") + t("detailAdded"), fmtDateTime(info.addedAt))}
-          ${row(ic("clock") + t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
-          ${row(ic("barcode") + t("detailIsbn"), metaValue(info.isbn))}
-          ${row(ic("building") + t("detailPublisher"), metaValue(info.publisher))}
-          ${row(ic("highlighter") + t("annotations"), annoText)}
-          ${row(ic("note") + t("notes"), noteText)}
+          ${row("barcode", t("detailIsbn"), metaValue(info.isbn))}
+          ${row("building", t("detailPublisher"), metaValue(info.publisher))}
+          ${row("calendar", t("detailAdded"), fmtDateTime(info.addedAt))}
+          ${row("clock", t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
+          ${row("highlighter", t("annotations"), annoText)}
+          ${row("note", t("notes"), noteText)}
         </dl>
-        <span class="detail-meta-actions">
-          <button type="button" class="detail-edit-toggle" data-detail-edit>${ic("pencil")} ${t("editMeta")}</button>
-          ${(!info.isbn || !info.publisher) ? `<button type="button" class="detail-ocr-btn" data-detail-ocr
-            ${detail.ocrRunning || extracting || preOcrJobs.has(book.id) ? "disabled" : ""}>${ic("scan")} ${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>` : ""}
-        </span>
-        ${(!info.isbn || !info.publisher) ? `<p class="detail-ocr-hint">${t("metaOcrHint")}</p>` : ""}
-        <form class="detail-edit" data-detail-edit-form hidden>
-          <label>${t("detailIsbn")}<input name="isbn" type="text" value="${esc(info.isbn)}"
-            placeholder="${t("isbnPh")}" autocomplete="off"></label>
-          <label>${t("detailPublisher")}<input name="publisher" type="text" value="${esc(info.publisher)}"
-            placeholder="${t("publisherPh")}" autocomplete="off"></label>
-          <span class="detail-edit-actions">
-            <button type="submit" class="primary-btn">${t("save")}</button>
-            <button type="button" class="ghost-btn" data-detail-edit-cancel>${t("cancel")}</button>
-          </span>
-        </form>
-      </div>
-      <div class="detail-ocr-box" data-detail-ocr-box>
+        ${(!info.isbn || !info.publisher) ? `<button type="button" class="detail-ocr-btn" data-detail-ocr
+          ${detail.ocrRunning || extracting || preOcrJobs.has(book.id) ? "disabled" : ""}>${ic("scan")} ${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>
+        <p class="detail-ocr-hint">${t("metaOcrHint")}</p>` : ""}
+      </section>
+      <section class="detail-ocr-box" data-detail-ocr-box>
         <div class="detail-ocr-head">${ic("scan")} <strong>${t("preOcrTitle")}</strong></div>
         ${ocrRowHtml(book, detail.ocrCached || 0).replace('class="book-ocr-row"', 'class="book-ocr-row detail-ocr-row"').replace(' hidden>', '>')}
-        ${(C.ocrDisplayState(book.ocr, detail.ocrCached || 0, book.pages, preOcrJobs.has(book.id)) !== "done" &&
-           C.ocrDisplayState(book.ocr, detail.ocrCached || 0, book.pages, preOcrJobs.has(book.id)) !== "skipped")
+        ${(ocrState !== "done" && ocrState !== "skipped")
           ? `<p class="detail-ocr-hint">${C.isLargeOcrBook(book.pages) ? t("preOcrLargeHint", book.pages) : t("preOcrHint")}</p>` : ""}
-      </div>
-      <div class="detail-actions">
+      </section>
+      <footer class="detail-actions">
         <a class="primary-btn detail-read" href="#/book/${book.id}" data-detail-read>
           ${ic("bookOpen")} ${info.started ? t("continueReading") : t("startReading")}</a>
-        <button type="button" class="ghost-btn" data-detail-export>${ic("export")} ${t("exportAnnotatedPdf")}</button>
-        <button type="button" class="ghost-btn" data-detail-rename>${ic("pencil")} ${t("rename")}</button>
-        <button type="button" class="ghost-btn detail-delete" data-detail-delete>${ic("trash")} ${t("delete")}</button>
+        <div class="detail-sub-actions">
+          <button type="button" class="ghost-btn" data-detail-export>${ic("export")} ${t("exportAnnotatedPdf")}</button>
+          <button type="button" class="ghost-btn" data-detail-rename>${ic("pencil")} ${t("rename")}</button>
+          <button type="button" class="ghost-btn detail-delete" data-detail-delete>${ic("trash")} ${t("delete")}</button>
+        </div>
         <p class="detail-status" data-detail-status aria-live="polite">${esc(detail.statusMsg || "")}</p>
-      </div>`;
+      </footer>`;
     bindBookDetail();
     const card = $("#book-detail-card");
-    if (editing) {
-      const form = card.querySelector("[data-detail-edit-form]");
-      form.hidden = false;
-      form.isbn.value = editing.isbn;
-      form.publisher.value = editing.publisher;
-    }
     if (!$("#book-detail").hidden && !card.contains(document.activeElement)) {
       const readBtn = card.querySelector("[data-detail-read]");
       if (readBtn) readBtn.focus({ preventScroll: true });
@@ -1655,15 +1639,7 @@ const LB = typeof document !== "undefined" ? (() => {
       const hasIsbn = !!String(detail.book.isbn || "").trim();
       const hasPublisher = !!String(detail.book.publisher || "").trim();
       if (hasIsbn && hasPublisher) setDetailStatus(t("metaOcrDone"));
-      else {
-        setDetailStatus(t(changed ? "metaOcrPartial" : "metaOcrFailed"));
-        /* 没识别全就把编辑表单打开，方便接着手动填 */
-        const form = $("#book-detail-card").querySelector("[data-detail-edit-form]");
-        if (form) {
-          form.hidden = false;
-          (hasIsbn ? form.publisher : form.isbn).focus();
-        }
-      }
+      else setDetailStatus(t(changed ? "metaOcrPartial" : "metaOcrFailed"));
     } catch (e) {
       if (!alive()) return;
       detail.ocrRunning = false;
@@ -1737,21 +1713,6 @@ const LB = typeof document !== "undefined" ? (() => {
     if (preOcrBtn) preOcrBtn.addEventListener("click", () => {
       if (preOcrBtn.dataset.ocrAction === "cancel") cancelPreOcr(detail.book.id);
       else enqueuePreOcr(detail.book, { showPanel: true });
-    });
-    const form = card.querySelector("[data-detail-edit-form]");
-    card.querySelector("[data-detail-edit]").addEventListener("click", () => {
-      form.hidden = false;
-      form.querySelector("input").focus();
-    });
-    card.querySelector("[data-detail-edit-cancel]").addEventListener("click", () => { form.hidden = true; });
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      detail.book.isbn = form.isbn.value.trim().replace(/\s+/g, "-");
-      detail.book.publisher = form.publisher.value.trim();
-      detail.book.metaExtractTried = true; /* 手动定版，不再自动提取覆盖 */
-      await put("books", detail.book);
-      await refreshBookDetail();
-      status(t("metaSaved"));
     });
   }
 
