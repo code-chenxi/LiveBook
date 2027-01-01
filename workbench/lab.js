@@ -304,11 +304,17 @@ const LabCore = (() => {
   const editorHeight = (lineCount) =>
     Math.max(220, Math.min(560, Math.ceil(Math.max(1, lineCount || 1) * 22.3) + 30));
 
+  /* 列表代码预览摘要：跳过空行取前几行有内容代码 + 总行数，卡片一眼看清写了什么 */
+  function codePreview(code, maxLines) {
+    const all = String(code ?? "").split("\n");
+    const lines = all.filter((l) => l.trim()).slice(0, maxLines || 3);
+    return { lines, total: all.filter((l) => l.trim()).length };
+  }
   const isLang = (lang) => Object.prototype.hasOwnProperty.call(LANGS, lang);
   const pruneRuns = (runs, keep) =>
     runs.slice().sort((a, b) => b.at - a.at).slice(keep || 30);
 
-  return { LANGS, SAMPLES, SAMPLES_EN, DEFAULT_LABELS, LIMITS, formatValue, jsWorkerSource, runJs, runSql, isLang, langInfo, pruneRuns, createLineLimiter, sqlValueText, truncateSqlResults, makeSaveSnapshot, dbBytesToUint8, sqlChangeStamp, highlight, editorHeight };
+  return { LANGS, SAMPLES, SAMPLES_EN, DEFAULT_LABELS, LIMITS, formatValue, jsWorkerSource, runJs, runSql, isLang, langInfo, pruneRuns, createLineLimiter, sqlValueText, truncateSqlResults, makeSaveSnapshot, dbBytesToUint8, sqlChangeStamp, highlight, editorHeight, codePreview };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LabCore;
 
@@ -412,15 +418,20 @@ if (typeof document !== "undefined") (() => {
     $("#lab-no-match").hidden = !(labs.length && !visible.length);
     $("#lab-grid").innerHTML = visible.map((l) => {
       const info = C.langInfo(l.lang);
+      const pv = C.codePreview(l.code, 3);
+      const preview = pv.lines.length
+        ? `<span class="lab-preview" aria-hidden="true"><code>${C.highlight(pv.lines.join("\n"), C.isLang(l.lang) ? l.lang : "js").trimEnd()}</code><span class="lab-preview-meta">${esc(t("codeLines", pv.total))}</span></span>`
+        : "";
       return `
-      <article class="map-card">
+      <article class="map-card lab-card">
         <a class="map-card-main" href="#/lab/${l.id}">
           <span class="map-card-title"><span class="lab-badge lab-${C.isLang(l.lang) ? l.lang : "unknown"}">${esc(info.badge)}</span>${esc(l.title)}</span>
           <span class="map-card-meta">${esc(info.unknown ? t("unknownLang", info.label) : info.label)}${l.bookTitle ? " · " + esc(quoteBook(l.bookTitle)) : ""} · ${esc(t("updatedAt", fmtTime(l.updatedAt)))}</span>
+          ${preview}
         </a>
         <div class="map-card-actions">
           <button type="button" class="mini" data-rename="${l.id}">${t("rename")}</button>
-          <button type="button" class="mini" data-del="${l.id}">${t("delete")}</button>
+          <button type="button" class="mini danger" data-del="${l.id}">${t("delete")}</button>
         </div>
       </article>`;
     }).join("");
@@ -437,6 +448,7 @@ if (typeof document !== "undefined") (() => {
         for (const r of await runsOf(lab.id)) await del("runs", r.id);
         closeSqlDb(lab.id);
         await del("labs", lab.id);
+        showToastMsg(t("deletedToast", lab.title));
         renderList();
       }));
   }
