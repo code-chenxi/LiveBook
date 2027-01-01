@@ -55,7 +55,7 @@ def main() -> None:
             "title": title,
             "group": group_of(rel),
             "date": date,
-            "excerpt": text[:140],
+            "excerpt": text[:140] + ("…" if len(text) > 140 else ""),
             "text": text,
         })
     entries.sort(key=lambda e: (e["date"], e["path"]), reverse=True)

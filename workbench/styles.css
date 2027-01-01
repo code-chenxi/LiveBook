@@ -808,3 +808,134 @@ button:disabled { opacity: .55; cursor: not-allowed; }
     box-shadow: var(--shadow);
   }
 }
+
+/* ============================================================
+   沉浸式阅读 + 自查修复：满屏页面、浮出极简控制条、手势翻页
+   ============================================================ */
+/* 页脚贴底：整页纵向 flex，内容区撑满，空页页脚也不悬在中部 */
+body { display: flex; flex-direction: column; min-height: 100dvh; overflow-anchor: none; }
+.topbar { flex: none; }
+.page { flex: 1 0 auto; width: 100%; }
+.footer { flex: none; margin-top: auto; }
+.book-reader, .map-editor { flex: 1 1 auto; min-height: 0; height: auto; }
+body.reading .topbar { display: none; }
+body.reading .book-reader { height: 100dvh; }
+
+/* 加载骨架：首次加载/切页不再全空白 */
+.page-loading { max-width: 980px; width: 100%; margin: 0 auto; padding: 36px 24px; flex: 1 0 auto; }
+.skeleton {
+  background: linear-gradient(100deg, var(--surface-2) 40%, var(--surface) 50%, var(--surface-2) 60%);
+  background-size: 200% 100%; animation: skeleton-shine 1.2s infinite linear;
+  border-radius: 10px; margin-bottom: 14px;
+}
+@keyframes skeleton-shine { to { background-position: -200% 0; } }
+.skeleton-title { height: 34px; width: min(420px, 80%); }
+.skeleton-line { height: 16px; }
+.skeleton-line.short { width: 55%; }
+.skeleton-card { height: 92px; }
+.skeleton-cover { aspect-ratio: 3 / 4.1; margin-bottom: 0; }
+.skeleton-page { width: min(680px, 92%); aspect-ratio: 3 / 4; margin: 24px auto; }
+.article-skeleton { min-height: 70vh; }
+
+/* 文档卡片：标题单行省略、摘要固定两行，卡片等高 */
+.doc-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-excerpt { height: 3.1em; }
+.empty { padding: 18px 0; }
+input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 书架阅读模式选择（选一次记住，阅读页不放切换按钮） */
+.readmode-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.readmode-label select {
+  padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font-size: 13px;
+}
+
+/* 阅读器：页面本身满屏，控制条浮层默认隐藏 */
+.book-reader { position: relative; }
+.reader-layout { flex: 1; min-height: 0; height: auto; position: relative; }
+.pdf-stage {
+  padding: 0; touch-action: pan-x pan-y;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+.pdf-stage.swipe-x { touch-action: pan-y; }
+.stage-inner {
+  /* width max-content：放大页比阅读区宽时左边缘也能滚到，不被居中裁掉 */
+  width: max-content; min-width: 100%; margin: 0 auto;
+  min-height: 100%; display: flex; flex-direction: column; align-items: center;
+  will-change: transform;
+}
+.pdf-stage[data-mode="single"] .stage-inner { justify-content: center; padding: 10px 0; }
+.pdf-stage[data-mode="scroll"] .stage-inner { justify-content: flex-start; padding: 14px 0 24px; }
+.stage-inner .page-wrap { flex: none; }
+.reader-controls {
+  position: absolute; inset: 0; z-index: 20; pointer-events: none;
+}
+.reader-bar {
+  position: absolute; left: 12px; right: 12px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border: 1px solid var(--border); border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(12px); box-shadow: var(--shadow);
+  opacity: 0; transition: opacity .22s ease, transform .22s ease;
+}
+.reader-bar-top { top: calc(10px + env(safe-area-inset-top)); transform: translateY(-10px); }
+.reader-bar-bottom { bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateY(10px); }
+.book-reader.controls-visible .reader-bar { opacity: 1; transform: none; pointer-events: auto; }
+.reader-bar h1 {
+  margin: 0; flex: 1; min-width: 0; font-size: 14px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.reader-back {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center;
+  border-radius: 10px; color: var(--text); font-size: 26px; line-height: 1;
+}
+.reader-back:hover { background: var(--surface-2); text-decoration: none; }
+.reader-icon-btn {
+  flex: none; min-width: 42px; height: 40px; padding: 0 13px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+  color: var(--text); font-size: 14px; cursor: pointer;
+}
+.reader-icon-btn:hover { border-color: var(--muted); }
+.reader-icon-btn.active { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+#page-slider { flex: 1; min-width: 60px; accent-color: var(--primary); height: 40px; margin: 0; }
+.reader-bar .page-jump { flex: none; white-space: nowrap; font-size: 13px; }
+.reader-progress-line {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; z-index: 19;
+  background: transparent; pointer-events: none;
+}
+.reader-progress-line span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
+
+/* 目录/笔记为覆盖抽屉，不挤阅读区 */
+.reader-side {
+  position: absolute; top: 0; bottom: 0; z-index: 15; box-shadow: var(--shadow);
+  padding-top: calc(76px + env(safe-area-inset-top));
+}
+.outline-panel { left: 0; width: min(300px, 86vw); }
+.notes-panel { right: 0; width: min(360px, 92vw); }
+.extract-btn { width: 100%; margin-bottom: 14px; padding: 8px 11px; }
+
+/* 扫描版提示：可关闭，只提示一次，不常驻遮挡 */
+.scan-hint {
+  position: sticky; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 12;
+  display: flex; align-items: center; gap: 10px;
+  width: max-content; max-width: calc(100% - 24px); margin: 0 auto;
+  padding: 8px 8px 8px 16px; text-align: left;
+}
+.scan-hint-close {
+  flex: none; width: 28px; height: 28px; border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--primary-ink) 18%, transparent);
+  color: var(--primary-ink); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.ocr-panel { top: calc(76px + env(safe-area-inset-top)); z-index: 40; }
+.sel-tools, .anno-pop { z-index: 45; }
+
+@media (max-width: 820px) {
+  .reader-layout { height: auto; }
+  .reader-side { position: absolute; top: 0; bottom: 0; }
+  .reader-bar { left: 8px; right: 8px; gap: 7px; padding: 6px 8px; }
+  .reader-bar h1 { font-size: 13px; }
+  .reader-icon-btn { padding: 0 10px; font-size: 13.5px; }
+  .reader-bar .page-jump { font-size: 12px; }
+  .reader-bar .page-jump input { width: 44px; }
+  .page-loading { padding: 24px 16px; }
+}

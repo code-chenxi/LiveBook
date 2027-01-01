@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LiveBook 工作台</title>
 <meta name="description" data-i18n-content="metaDesc" content="LiveBook 静态工作台：文档阅读、书架与 PDF 阅读、划线批注、思维导图、代码与 SQL 实验、数据迁移，纯前端，数据存浏览器本地。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a73e8'/%3E%3Cpath d='M10 7h9a3 3 0 0 1 3 3v15H13a3 3 0 0 1-3-3z' fill='%23fff'/%3E%3Cpath d='M10 22a3 3 0 0 1 3-3h9' stroke='%231a73e8' stroke-width='2' fill='none'/%3E%3C/svg%3E">
@@ -13,6 +13,13 @@
 </script>
 </head>
 <body>
+<div id="page-loading" class="page-loading" role="status" aria-label="加载中" data-i18n-aria="loading">
+  <div class="skeleton skeleton-title"></div>
+  <div class="skeleton skeleton-line"></div>
+  <div class="skeleton skeleton-line short"></div>
+  <div class="skeleton skeleton-card"></div>
+  <div class="skeleton skeleton-card"></div>
+</div>
 <header class="topbar">
   <a class="brand" href="#/">
     <span class="brand-mark" aria-hidden="true">L</span>
@@ -65,44 +72,41 @@
     <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点封面继续读，⋯ 里可重命名、导出批注版。</p>
     <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
     <span class="shelf-tools">
-      <input id="shelf-search" type="search" placeholder="搜索书名…" data-i18n-ph="shelfSearchPh" aria-label="搜索书架" data-i18n-aria="shelfSearchAria" autocomplete="off">
-      <select id="shelf-sort" aria-label="书架排序" data-i18n-aria="shelfSortAria">
+      <label class="readmode-label"><span data-i18n="readModeLabel">阅读模式</span>
+        <select id="shelf-readmode" aria-label="阅读模式" data-i18n-aria="readModeLabel">
+          <option value="single" data-i18n="modeSingle">单页</option>
+          <option value="scroll" data-i18n="modeScroll">连续</option>
+        </select>
+      </label>
+      <input id="shelf-search" type="search" placeholder="搜索书名…" data-i18n-ph="shelfSearchPh" aria-label="搜索书架" data-i18n-aria="shelfSearchAria" autocomplete="off" disabled>
+      <select id="shelf-sort" aria-label="书架排序" data-i18n-aria="shelfSortAria" disabled>
         <option value="recent" data-i18n="sortRecent">最近阅读</option>
         <option value="title" data-i18n="sortTitle">书名</option>
         <option value="progress" data-i18n="sortProgress">阅读进度</option>
       </select>
     </span>
   </section>
-  <section id="book-grid" class="book-grid" aria-live="polite"></section>
+  <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的，点导入卡加第一本 PDF。</p>
   <p id="book-no-match" class="empty" hidden data-i18n="bookNoMatch">没有匹配的书，换个关键词试试。</p>
 </main>
 
 <main id="book-reader" class="book-reader" hidden>
-  <div class="reader-toolbar">
-    <a class="back" href="#/library" data-i18n="backLibrary">← 书架</a>
-    <h1 id="book-title">加载中…</h1>
-    <div class="reader-tools">
-      <button id="toggle-outline" type="button" data-i18n="outline" aria-pressed="false">目录</button>
-      <button id="page-prev" type="button" aria-label="上一页" data-i18n-aria="prevPage">‹</button>
+  <div id="reader-controls" class="reader-controls" aria-label="阅读控制" data-i18n-aria="readerControls">
+    <div class="reader-bar reader-bar-top">
+      <a class="back reader-back" href="#/library" aria-label="返回书架" data-i18n-aria="backLibraryAria">‹</a>
+      <h1 id="book-title">加载中…</h1>
+      <button id="toggle-outline" type="button" class="reader-icon-btn" data-i18n="outline" aria-pressed="false">目录</button>
+      <button id="toggle-notes" type="button" class="reader-icon-btn" data-i18n="notes" aria-pressed="false">笔记</button>
+    </div>
+    <div class="reader-bar reader-bar-bottom">
+      <button id="page-prev" type="button" class="reader-icon-btn" aria-label="上一页" data-i18n-aria="prevPage">‹</button>
+      <input id="page-slider" type="range" min="1" max="1" step="1" value="1" aria-label="页码进度" data-i18n-aria="pageProgress">
       <span class="page-jump"><input id="page-input" type="number" min="1" value="1" aria-label="页码" data-i18n-aria="pageNumber"> / <span id="page-total">–</span> · <span id="page-pct">0%</span></span>
-      <button id="page-next" type="button" aria-label="下一页" data-i18n-aria="nextPage">›</button>
-      <span class="toolbar-sep"></span>
-      <button id="zoom-out" type="button" aria-label="缩小" data-i18n-aria="zoomOut">−</button>
-      <span id="zoom-pct" class="zoom-pct">100%</span>
-      <button id="zoom-in" type="button" aria-label="放大" data-i18n-aria="zoomIn">＋</button>
-      <button type="button" aria-pressed="false" data-fit="width" data-i18n="fitWidth">适宽</button>
-      <button type="button" aria-pressed="false" data-fit="height" data-i18n="fitHeight">适高</button>
-      <button type="button" aria-pressed="false" data-fit="actual" data-i18n="fitActual">实际</button>
-      <span class="toolbar-sep"></span>
-      <button type="button" aria-pressed="false" data-readmode="single" data-i18n="modeSingle">单页</button>
-      <button type="button" aria-pressed="false" data-readmode="scroll" data-i18n="modeScroll">连续</button>
-      <span class="toolbar-sep"></span>
-      <button id="extract-text" type="button" data-i18n="extract">提取文字</button>
-      <button id="export-annotated" type="button" data-i18n="exportAnnotated">导出批注版</button>
-      <button id="toggle-notes" type="button" data-i18n="notes" aria-pressed="false">笔记</button>
+      <button id="page-next" type="button" class="reader-icon-btn" aria-label="下一页" data-i18n-aria="nextPage">›</button>
     </div>
   </div>
+  <div id="reader-progress-line" class="reader-progress-line" aria-hidden="true"><span id="reader-progress-fill"></span></div>
   <div class="reader-layout">
     <aside id="outline-panel" class="reader-side outline-panel" hidden>
       <p class="toc-title" data-i18n="outline">目录</p>
@@ -114,10 +118,11 @@
         <div id="hl-layer" class="hl-layer"></div>
         <div id="text-layer" class="textLayer"></div>
       </div>
-      <p id="scan-hint" class="scan-hint" hidden data-i18n="scanHint">扫描版无文字层，不能划线；点「提取文字」走 OCR。</p>
+      <p id="scan-hint" class="scan-hint" hidden><span data-i18n="scanHint">扫描版无文字层，不能划线；在笔记面板点「提取文字」走 OCR。</span><button type="button" class="scan-hint-close" data-dismiss-scan aria-label="关闭提示" data-i18n-aria="dismissHint">×</button></p>
     </section>
     <aside id="notes-panel" class="reader-side notes-panel" hidden>
       <h2 data-i18n="notes">笔记</h2>
+      <button id="extract-text" type="button" class="mini extract-btn" data-i18n="extract">提取文字</button>
       <div class="note-tabs">
         <button type="button" data-note-tab="edit" class="active" data-i18n="edit" aria-pressed="true">编辑</button>
         <button type="button" data-note-tab="preview" data-i18n="preview" aria-pressed="false">预览</button>
@@ -197,7 +202,7 @@
     <input id="map-import-input" type="file" accept="application/json,.json" hidden>
   </section>
   <p class="stats" data-i18n="mapsHint">导图存在这台设备的浏览器里，不上传。点开编辑，Tab 加子节点，Enter 加同级。</p>
-  <section id="map-grid" class="map-grid" aria-live="polite"></section>
+  <section id="map-grid" class="map-grid" aria-live="polite"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></section>
   <p id="map-empty" class="empty" hidden data-i18n="mapEmpty">还没有导图，新建一张开始梳理。</p>
 </main>
 
@@ -241,7 +246,7 @@
   <section class="library-head">
     <h1 data-i18n="labsTitle">代码实验</h1>
     <span class="shelf-tools">
-      <input id="lab-search" type="search" placeholder="搜索实验…" data-i18n-ph="labSearchPh" aria-label="搜索实验" data-i18n-aria="labSearchAria" autocomplete="off">
+      <input id="lab-search" type="search" placeholder="搜索实验…" data-i18n-ph="labSearchPh" aria-label="搜索实验" data-i18n-aria="labSearchAria" autocomplete="off" disabled>
     </span>
     <span class="head-actions">
       <select id="lab-new-lang" aria-label="实验语言" data-i18n-aria="labLangAria">
@@ -253,7 +258,7 @@
     </span>
   </section>
   <p class="stats" data-i18n="labsHint">代码在浏览器里直接运行，实验和运行记录存在这台设备本地，不上传。</p>
-  <section id="lab-grid" class="map-grid" aria-live="polite"></section>
+  <section id="lab-grid" class="map-grid" aria-live="polite"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></section>
   <p id="lab-empty" class="empty" hidden data-i18n="labEmpty">还没有实验，选个语言新建一个。</p>
   <p id="lab-no-match" class="empty" hidden data-i18n="labNoMatch">没有匹配的实验，换个关键词试试。</p>
   <p id="lab-error" class="empty" hidden></p>
@@ -297,7 +302,7 @@
 <main id="data" class="page" hidden>
   <section class="library-head"><h1 data-i18n="dataTitle">数据</h1></section>
   <p class="stats" data-i18n="dataHint">全部数据只在这台设备的这个浏览器里。换电脑或清浏览器前，先导出备份。</p>
-  <section id="data-overview" class="data-overview"></section>
+  <section id="data-overview" class="data-overview"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></section>
   <section class="data-actions">
     <h2 data-i18n="backupTitle">全量备份（换电脑恢复用）</h2>
     <p class="muted" data-i18n="backupHint">书籍 PDF、笔记、批注、导图（含历史版本）、实验（含 SQL 库）打包成一个 zip。想把带批注的 PDF 发给别人看，去书架或阅读页用「导出批注版」，那是另一个文件。</p>
