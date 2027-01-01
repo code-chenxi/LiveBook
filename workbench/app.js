@@ -183,6 +183,12 @@ if (typeof document !== "undefined") (() => {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
   }
+  /* 切页即清 toast，不把上一页的回执带到下一页 */
+  window.addEventListener("hashchange", () => {
+    clearTimeout(toastTimer);
+    const el = document.querySelector("#lb-toast");
+    if (el) el.classList.remove("show");
+  });
   function open(kind, message, opts) {
     opts = opts || {};
     const run = () => new Promise((resolve) => {
