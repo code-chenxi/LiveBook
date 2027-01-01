@@ -80,6 +80,74 @@ const LibraryCore = (() => {
     return 96 / 72; /* 实际大小：100% = 96dpi */
   }
   const scaleToPercent = (scale) => Math.round((scale / (96 / 72)) * 100);
+  /* 进度条拖动预览（微信读书式气泡）：页码钳位、百分比、所在章节下标 */
+  function sliderPreview(page, total, outlinePages) {
+    const tot = Math.max(1, Math.floor(Number(total)) || 1);
+    const pg = Math.max(1, Math.min(tot, Math.round(Number(page)) || 1));
+    return { page: pg, total: tot, pct: Math.round((pg / tot) * 100),
+      chapterIndex: currentOutlineIndex(outlinePages || [], pg),
+      ratio: tot > 1 ? (pg - 1) / (tot - 1) : 0 };
+  }
+  /* 章节刻度：只取一级目录页码，去重、太密的合并（间隔 <0.8% 跳过），上限 80 */
+  function chapterTicks(outlinePages, depths, total) {
+    const tot = Math.max(1, Math.floor(Number(total)) || 1);
+    const out = [];
+    (outlinePages || []).forEach((pg, i) => {
+      if (pg == null || (depths && depths[i] !== 0)) return;
+      const page = Math.max(1, Math.min(tot, Math.floor(pg)));
+      const ratio = tot > 1 ? (page - 1) / (tot - 1) : 0;
+      if (out.length && ratio - out[out.length - 1].ratio < 0.008) return;
+      if (out.length < 80) out.push({ page, ratio });
+    });
+    return out;
+  }
+  /* 捏合回弹（Apple Books 式）：缩到适宽以下松手回适宽，不停在小图；
+     适宽的 98% 内算贴合直接回适宽，其余保留目标缩放 */
+  function snapZoom(pending, fit) {
+    const f = Number(fit), p = Number(pending);
+    if (!Number.isFinite(f) || f <= 0 || !Number.isFinite(p)) return pending;
+    return p < f * 1.02 ? f : p;
+  }
+  /* 阅读时长：本地日期键（按用户时区跨天归零今日量） */
+  function readDateKey(d) {
+    const dt = d instanceof Date ? d : new Date(d == null ? Date.now() : d);
+    const pad = (n) => String(n).padStart(2, "0");
+    return dt.getFullYear() + "-" + pad(dt.getMonth() + 1) + "-" + pad(dt.getDate());
+  }
+  /* 时长归一化：旧书无 readStats 按零；坏数据过滤；只留最近 31 天分日记录 */
+  function normalizeReadStats(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const days = {};
+    for (const [k, v] of Object.entries(r.days && typeof r.days === "object" ? r.days : {})) {
+      const sec = Math.floor(Number(v));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(sec) && sec > 0) days[k] = sec;
+    }
+    const keys = Object.keys(days).sort();
+    for (const k of keys.slice(0, Math.max(0, keys.length - 31))) delete days[k];
+    const total = Math.floor(Number(r.totalSec));
+    return { totalSec: Number.isFinite(total) && total > 0 ? total : 0, days };
+  }
+  /* 累加一段阅读秒数（单段钳 0~3600，防挂机/时钟跳变灌水），返回新统计 */
+  function addReadSeconds(raw, sec, dateKey) {
+    const stats = normalizeReadStats(raw);
+    const add = Math.max(0, Math.min(3600, Math.floor(Number(sec)) || 0));
+    if (!add) return stats;
+    const key = /^\d{4}-\d{2}-\d{2}$/.test(dateKey || "") ? dateKey : readDateKey();
+    stats.totalSec += add;
+    stats.days[key] = (stats.days[key] || 0) + add;
+    return normalizeReadStats(stats);
+  }
+  const todayReadSec = (raw, dateKey) =>
+    normalizeReadStats(raw).days[dateKey || readDateKey()] || 0;
+  /* 时长展示分档：0 不显示 / 不满 1 分钟 / 分钟 / 小时+分钟 */
+  function readDurationParts(sec) {
+    const s = Math.max(0, Math.floor(Number(sec)) || 0);
+    if (!s) return { kind: "none", hours: 0, minutes: 0 };
+    if (s < 60) return { kind: "underMinute", hours: 0, minutes: 0 };
+    const m = Math.round(s / 60);
+    if (m < 60) return { kind: "minutes", hours: 0, minutes: m };
+    return { kind: "hours", hours: Math.floor(m / 60), minutes: m % 60 };
+  }
   /* 选区矩形（视口坐标）-> 相对页坐标（0~1 分数），缩放后仍对齐 */
   function rectsToFractions(clientRects, pageRect) {
     const out = [];
@@ -899,7 +967,7 @@ const LibraryCore = (() => {
     pink: { label: "粉", css: "rgba(255,138,188,.34)", solid: "#e5498a", rgb: [1, 0.54, 0.74] },
     blue: { label: "蓝", css: "rgba(110,190,255,.34)", solid: "#1f8ae0", rgb: [0.43, 0.75, 1] },
   };
-  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
+  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, sliderPreview, chapterTicks, snapZoom, readDateKey, normalizeReadStats, addReadSeconds, todayReadSec, readDurationParts, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -1526,6 +1594,22 @@ const LB = typeof document !== "undefined" ? (() => {
     imported.forEach((book, i) => enqueuePreOcr(book, { showPanel: i === 0 }));
   }
 
+  /* 阅读时长文案：今日优先，今日为零只显累计；都没有不显示 */
+  function fmtDuration(sec) {
+    const d = C.readDurationParts(sec);
+    if (d.kind === "none") return "";
+    if (d.kind === "underMinute") return t("durUnderMinute");
+    if (d.kind === "minutes") return t("durMinutes", d.minutes);
+    return d.minutes ? t("durHours", d.hours, d.minutes) : t("durHoursOnly", d.hours);
+  }
+  function readStatsText(book) {
+    const today = C.todayReadSec(book && book.readStats);
+    const total = C.normalizeReadStats(book && book.readStats).totalSec;
+    const parts = [];
+    if (today) parts.push(t("readToday", fmtDuration(today)));
+    if (total && total !== today) parts.push(t("readTotal", fmtDuration(total)));
+    return parts.join(" · ");
+  }
   const shelf = { query: "", sort: localStorage.getItem("livebook-shelf-sort") || "recent" };
   async function renderLibrary() {
     const all = await getAll("books");
@@ -1564,7 +1648,7 @@ const LB = typeof document !== "undefined" ? (() => {
           <span class="continue-main">
             <span class="continue-label">${ic("bookOpen")} ${esc(t("continueReading"))}</span>
             <span class="continue-title">${esc(title)}</span>
-            <span class="continue-meta">${esc(t("shelfReadPct", p.pct))} · ${esc(t("progressPageOf", p.page, cont.pages || p.page))}</span>
+            <span class="continue-meta">${esc(t("shelfReadPct", p.pct))} · ${esc(t("progressPageOf", p.page, cont.pages || p.page))}${readStatsText(cont) ? " · " + esc(readStatsText(cont)) : ""}</span>
             <span class="continue-track" aria-hidden="true"><span style="width:${p.pct}%"></span></span>
           </span>
           <span class="continue-go" aria-hidden="true">${ic("chevronRight")}</span>
@@ -1609,6 +1693,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const progressText = !info.started ? t("progressNotStarted", info.pages)
       : info.finished ? t("progressFinished", info.pages)
       : t("progressPageOf", info.page, info.pages);
+    const statsText = readStatsText(book);
     const annoText = info.commentCount
       ? t("annoCommentSummary", info.annotationCount, info.commentCount)
       : t("annoSummary", info.annotationCount);
@@ -1633,7 +1718,7 @@ const LB = typeof document !== "undefined" ? (() => {
       <section class="detail-progress" aria-label="${esc(progressText)}">
         <div class="detail-progress-row">
           <span class="detail-pct">${info.started ? info.pct : 0}%</span>
-          <span class="detail-progress-text">${progressText}</span>
+          <span class="detail-progress-text">${progressText}${statsText ? " · " + esc(statsText) : ""}</span>
         </div>
         <span class="detail-progress-track"><span style="width:${info.started ? info.pct : 0}%"></span></span>
       </section>
@@ -2085,6 +2170,8 @@ const LB = typeof document !== "undefined" ? (() => {
     if (cur.readMode === "scroll") gotoPage(cur.page);
     await loadNote();
     renderAnnotationList();
+    renderChapterTicks();
+    startReadTimer();
   }
 
   async function renderOutline() {
@@ -2112,6 +2199,7 @@ const LB = typeof document !== "undefined" ? (() => {
       cur.outlineExpanded = C.defaultOutlineExpanded(cur.outlineNodes,
         C.currentOutlineIndex(cur.outlinePages, cur.page));
       renderOutlineRows();
+      renderChapterTicks();
       markOutline(true);
     } catch (_) { box.innerHTML = `<p class="muted">${t("outlineFailed")}</p>`; }
   }
@@ -2188,6 +2276,59 @@ const LB = typeof document !== "undefined" ? (() => {
     cur.book.progressPage = cur.page;
     cur.book.lastReadAt = Date.now();
     put("books", cur.book).catch(() => { /* 下次翻页再存 */ });
+  }
+  /* 阅读时长累计：阅读页前台停留才计，每 15 秒落盘，隐藏/离开/切书先结算；
+     单段由 addReadSeconds 钳上限，存书目 readStats 可选字段兼容旧数据 */
+  let readTickAt = 0, readTimer = null;
+  function flushReadTime() {
+    if (!cur || !readTickAt) { readTickAt = Date.now(); return; }
+    const sec = Math.floor((Date.now() - readTickAt) / 1000);
+    readTickAt = Date.now();
+    if (sec <= 0 || document.hidden || $("#book-reader").hidden) return;
+    cur.book.readStats = C.addReadSeconds(cur.book.readStats, sec, C.readDateKey());
+    put("books", cur.book).catch(() => { /* 下次结算再存 */ });
+  }
+  function startReadTimer() {
+    stopReadTimer();
+    readTickAt = Date.now();
+    readTimer = setInterval(flushReadTime, 15000);
+  }
+  function stopReadTimer() {
+    flushReadTime();
+    if (readTimer) clearInterval(readTimer);
+    readTimer = null; readTickAt = 0;
+  }
+  /* 章节刻度：一级目录在进度条上的位置，拖动时一眼看章节分布 */
+  function renderChapterTicks() {
+    const box = $("#chapter-ticks");
+    if (!box) return;
+    if (!cur || !cur.outlinePages || !cur.outlinePages.length) { box.innerHTML = ""; return; }
+    const depths = (cur.outlineNodes || []).map((n) => n.depth);
+    box.innerHTML = C.chapterTicks(cur.outlinePages, depths.length ? depths : null, cur.doc.numPages)
+      .map((tk) => `<i style="left:${(tk.ratio * 100).toFixed(2)}%"></i>`).join("");
+  }
+  /* 进度拖动预览气泡（微信读书式）：页码/百分比/章节跟随滑块，松手才跳页 */
+  function showSliderPreview() {
+    if (!cur) return;
+    const slider = $("#page-slider"), bubble = $("#slider-preview");
+    if (!slider || !bubble) return;
+    const pv = C.sliderPreview(+slider.value, cur.doc.numPages, cur.outlinePages);
+    $("#slider-preview-page").textContent =
+      t("progressPageOf", pv.page, pv.total) + " · " + pv.pct + "%";
+    const node = pv.chapterIndex >= 0 && cur.outlineNodes
+      ? cur.outlineNodes[pv.chapterIndex] : null;
+    $("#slider-preview-chapter").textContent = node ? node.title : "";
+    /* 气泡中心对齐滑块拇指（轨道两端各留半个拇指宽），并钳在底栏内不溢出 */
+    const wrap = slider.parentElement;
+    const thumb = 16, track = Math.max(0, slider.clientWidth - thumb);
+    const x = thumb / 2 + pv.ratio * track;
+    bubble.hidden = false;
+    const half = bubble.offsetWidth / 2;
+    bubble.style.left = Math.max(half - 4, Math.min(wrap.clientWidth - half + 4, x)) + "px";
+  }
+  function hideSliderPreview() {
+    const bubble = $("#slider-preview");
+    if (bubble) bubble.hidden = true;
   }
   function updatePageUi() {
     $("#page-input").value = cur.page;
@@ -2419,10 +2560,30 @@ const LB = typeof document !== "undefined" ? (() => {
     invalidateRenders();
     renderPage();
   }
+  /* 双击缩放带回弹过渡：先 transform 动画到目标比例，再提交真实缩放重渲染 */
+  function animateZoomTo(target, clientX, clientY) {
+    if (!cur) return;
+    const el = document.querySelector("#pdf-stage .stage-inner");
+    const from = cur.scale;
+    if (!el || !from || Math.abs(target / from - 1) < 0.02) {
+      if (target === fitWidthScale()) zoomReset(); else zoomTo(target, clientX, clientY);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    el.style.transition = "transform .22s cubic-bezier(.2,.8,.25,1)";
+    el.style.transformOrigin = ((clientX == null ? r.left + r.width / 2 : clientX) - r.left) + "px " +
+      ((clientY == null ? r.top + r.height / 2 : clientY) - r.top) + "px";
+    el.style.transform = "scale(" + (target / from) + ")";
+    setTimeout(() => {
+      el.style.transition = ""; el.style.transform = "";
+      if (!cur) return;
+      if (target === fitWidthScale()) zoomReset(); else zoomTo(target, clientX, clientY);
+    }, 230);
+  }
   function doubleTapZoom(clientX, clientY) {
     if (!cur) return;
-    if (isZoomed()) zoomReset();
-    else zoomTo(fitWidthScale() * 2, clientX, clientY);
+    if (isZoomed()) animateZoomTo(fitWidthScale(), clientX, clientY);
+    else animateZoomTo(fitWidthScale() * 2, clientX, clientY);
   }
 
   /* ---------- 划线批注 ---------- */
@@ -3378,9 +3539,13 @@ const LB = typeof document !== "undefined" ? (() => {
     pageSlider.addEventListener("input", () => {
       $("#page-input").value = pageSlider.value;
       $("#page-pct").textContent = Math.round((pageSlider.value / (cur ? cur.doc.numPages : 1)) * 100) + "%";
+      showSliderPreview();
       showControls();
     });
-    pageSlider.addEventListener("change", () => gotoPage(+pageSlider.value));
+    pageSlider.addEventListener("pointerdown", showSliderPreview);
+    pageSlider.addEventListener("focus", showSliderPreview);
+    pageSlider.addEventListener("blur", hideSliderPreview);
+    pageSlider.addEventListener("change", () => { hideSliderPreview(); gotoPage(+pageSlider.value); });
     $("#toggle-outline").addEventListener("click", () => setPanel("outline", !ui.outline));
     $("#toggle-search").addEventListener("click", () =>
       setBookSearch($("#book-search").hidden));
@@ -3488,8 +3653,11 @@ const LB = typeof document !== "undefined" ? (() => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(renderPage, 180);
     });
-    document.addEventListener("visibilitychange", () => { if (document.hidden) saveProgress(); });
-    window.addEventListener("beforeunload", saveProgress);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { flushReadTime(); saveProgress(); }
+      else readTickAt = Date.now(); /* 回到前台重新计时，后台时间不算阅读 */
+    });
+    window.addEventListener("beforeunload", () => { flushReadTime(); saveProgress(); });
 
     /* 滑词选字 -> 操作条；点击高亮 -> 评论弹窗；拖动平移（放大时） */
     const stage = $("#pdf-stage");
@@ -3638,9 +3806,22 @@ const LB = typeof document !== "undefined" ? (() => {
         if (e.touches && e.touches.length >= 2) return;
         const { pendingScale, startScale, cx, cy } = gesture;
         gesture = null;
-        resetInnerTransform(false);
         suppressClickUntil = Date.now() + 400;
-        if (Math.abs(pendingScale / startScale - 1) > 0.02) zoomTo(pendingScale, cx, cy);
+        /* 缩到适宽以下松手回弹适宽（Apple Books 式），不停在小图 */
+        const snapped = C.snapZoom(pendingScale, fitWidthScale());
+        if (snapped !== pendingScale) {
+          const el = inner();
+          if (el) {
+            const r = el.getBoundingClientRect();
+            el.style.transition = "transform .22s cubic-bezier(.2,.8,.25,1)";
+            el.style.transformOrigin = (cx - r.left) + "px " + (cy - r.top) + "px";
+            el.style.transform = "scale(" + (snapped / startScale) + ")";
+            setTimeout(() => { resetInnerTransform(false); if (cur) zoomReset(); }, 230);
+          } else zoomReset();
+        } else {
+          resetInnerTransform(false);
+          if (Math.abs(pendingScale / startScale - 1) > 0.02) zoomTo(pendingScale, cx, cy);
+        }
         if (slideSel && !slideSel.dragging) showSelectionTools();
         return;
       }
@@ -3697,7 +3878,8 @@ const LB = typeof document !== "undefined" ? (() => {
         wheelZoom.timer = setTimeout(() => {
           const z = wheelZoom; wheelZoom = null;
           resetInnerTransform(false);
-          zoomTo(z.scale, z.cx, z.cy);
+          const snappedW = C.snapZoom(z.scale, fitWidthScale());
+          if (snappedW !== z.scale) zoomReset(); else zoomTo(z.scale, z.cx, z.cy);
         }, 140);
         return;
       }
@@ -3836,6 +4018,8 @@ const LB = typeof document !== "undefined" ? (() => {
       renderLibrary().catch((e) => { $("#book-empty").hidden = false; $("#book-empty").textContent = t("listLoadFailed", e.message); });
     }
     if (view !== "book") {
+      stopReadTimer();
+      hideSliderPreview();
       setSettingsOpen(false);
       clearTimeout(controlsTimer);
       $("#book-reader").classList.remove("controls-visible", "panel-open");

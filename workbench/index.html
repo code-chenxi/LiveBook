@@ -152,7 +152,11 @@
     </div>
     <div class="reader-bar reader-bar-bottom">
       <button id="page-prev" type="button" class="reader-icon-btn" aria-label="上一页" data-i18n-aria="prevPage">‹</button>
-      <input id="page-slider" type="range" min="1" max="1" step="1" value="1" aria-label="页码进度" data-i18n-aria="pageProgress">
+      <span class="page-slider-wrap">
+        <span id="slider-preview" class="slider-preview" hidden aria-hidden="true"><span id="slider-preview-page"></span><span id="slider-preview-chapter"></span></span>
+        <span id="chapter-ticks" class="chapter-ticks" aria-hidden="true"></span>
+        <input id="page-slider" type="range" min="1" max="1" step="1" value="1" aria-label="页码进度" data-i18n-aria="pageProgress">
+      </span>
       <span class="page-jump"><input id="page-input" type="number" min="1" value="1" aria-label="页码" data-i18n-aria="pageNumber"> / <span id="page-total">–</span> · <span id="page-pct">0%</span></span>
       <button id="page-next" type="button" class="reader-icon-btn" aria-label="下一页" data-i18n-aria="nextPage">›</button>
       <button id="toggle-settings" type="button" class="reader-icon-btn reader-icon-only" aria-label="阅读设置" data-i18n-aria="readerSettings" aria-expanded="false" aria-controls="reader-settings"><span class="ic" data-icon="sliders" aria-hidden="true"></span></button>
