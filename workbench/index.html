@@ -21,13 +21,12 @@
   <div class="skeleton skeleton-card"></div>
 </div>
 <header class="topbar">
-  <a class="brand" href="#/">
+  <a class="brand" href="#/library">
     <span class="brand-mark" aria-hidden="true">L</span>
     <span>LiveBook</span>
     <span class="brand-sub" data-i18n="brandSub">工作台</span>
   </a>
   <nav class="topnav" aria-label="主导航" data-i18n-aria="mainNav">
-    <a href="#/" data-nav="docs" data-i18n="navDocs">文档</a>
     <a href="#/library" data-nav="library" data-i18n="navLibrary">书架</a>
     <a href="#/mindmaps" data-nav="mindmap" data-i18n="navMindmap">导图</a>
     <a href="#/labs" data-nav="lab" data-i18n="navLab">实验</a>
@@ -55,7 +54,7 @@
 </main>
 
 <main id="reader" class="page reader" hidden>
-  <a class="back" href="#/" data-i18n="allDocs">← 全部文档</a>
+  <a class="back" href="#/docs" data-i18n="allDocs">← 全部文档</a>
   <button id="toc-toggle" type="button" class="mini toc-toggle" aria-expanded="false" aria-controls="toc-wrap" data-i18n="tocTitle">本页目录</button>
   <div class="reader-grid">
     <article id="article" class="article"></article>
@@ -114,8 +113,12 @@
   <div id="reader-progress-line" class="reader-progress-line" aria-hidden="true"><span id="reader-progress-fill"></span></div>
   <div class="reader-layout">
     <aside id="outline-panel" class="reader-side outline-panel" hidden>
-      <p class="toc-title" data-i18n="outline">目录</p>
-      <nav id="outline" aria-label="书籍目录" data-i18n-aria="outlineAria"></nav>
+      <div class="reader-side-head">
+        <span class="reader-side-title" data-i18n="outline">目录</span>
+        <span class="reader-side-tabs"><button type="button" data-panel-tab="outline" class="active" data-i18n="outline">目录</button><button type="button" data-panel-tab="notes" data-i18n="notes">笔记</button></span>
+        <button type="button" class="reader-side-close" data-close-panels aria-label="关闭" data-i18n-aria="close">×</button>
+      </div>
+      <nav id="outline" class="reader-side-body outline-body" aria-label="书籍目录" data-i18n-aria="outlineAria"></nav>
     </aside>
     <section id="pdf-stage" class="pdf-stage" aria-label="PDF 阅读区" data-i18n-aria="pdfStageAria">
       <div id="page-wrap" class="page-wrap">
@@ -126,37 +129,46 @@
       <p id="scan-hint" class="scan-hint" hidden><span data-i18n="scanHint">扫描版无文字层，不能划线；在笔记面板点「提取文字」走 OCR。</span><button type="button" class="scan-hint-close" data-dismiss-scan aria-label="关闭提示" data-i18n-aria="dismissHint">×</button></p>
     </section>
     <aside id="notes-panel" class="reader-side notes-panel" hidden>
-      <h2 data-i18n="notes">笔记</h2>
-      <button id="extract-text" type="button" class="mini extract-btn" data-i18n="extract">提取文字</button>
-      <div class="note-tabs">
-        <button type="button" data-note-tab="edit" class="active" data-i18n="edit" aria-pressed="true">编辑</button>
-        <button type="button" data-note-tab="preview" data-i18n="preview" aria-pressed="false">预览</button>
-        <span id="note-status" class="muted" aria-live="polite"></span>
+      <div class="reader-side-head">
+        <span class="reader-side-title" data-i18n="notes">笔记</span>
+        <span class="reader-side-tabs"><button type="button" data-panel-tab="outline" data-i18n="outline">目录</button><button type="button" data-panel-tab="notes" class="active" data-i18n="notes">笔记</button></span>
+        <button type="button" class="reader-side-close" data-close-panels aria-label="关闭" data-i18n-aria="close">×</button>
       </div>
-      <textarea id="note-editor" placeholder="这本书的 Markdown 笔记，自动保存到本地…" data-i18n-ph="notePh" aria-label="书籍笔记" data-i18n-aria="bookNoteAria"></textarea>
-      <div id="note-preview" class="article" hidden></div>
-      <h2 data-i18n="annotations">批注</h2>
-      <p class="muted anno-hint" data-i18n="annoHint">在正文里选中文字即可高亮、划线、写评论。</p>
-      <div class="anno-tools">
-        <input id="anno-search" type="search" placeholder="搜索批注…" data-i18n-ph="annoSearchPh" aria-label="搜索批注" data-i18n-aria="annoSearchAria" autocomplete="off">
-        <select id="anno-color" aria-label="按颜色筛选" data-i18n-aria="annoColorAria">
-          <option value="all" data-i18n="annoAllColors">全部颜色</option>
-          <option value="yellow" data-i18n="colorYellow">黄色</option>
-          <option value="green" data-i18n="colorGreen">绿色</option>
-          <option value="pink" data-i18n="colorPink">粉色</option>
-          <option value="blue" data-i18n="colorBlue">蓝色</option>
-        </select>
-        <select id="anno-kind" aria-label="按类型筛选" data-i18n-aria="annoKindAria">
-          <option value="all" data-i18n="annoAllKinds">全部类型</option>
-          <option value="highlight" data-i18n="kindHighlight">高亮</option>
-          <option value="underline" data-i18n="underline">下划线</option>
-          <option value="comment" data-i18n="kindComment">有评论</option>
-          <option value="legacy" data-i18n="legacyAnno">旧批注</option>
-        </select>
-        <span id="anno-count" class="muted" aria-live="polite"></span>
+      <div class="reader-side-body notes-body">
+        <div class="note-toolbar">
+          <div class="note-tabs">
+            <button type="button" data-note-tab="edit" class="active" data-i18n="edit" aria-pressed="true">编辑</button>
+            <button type="button" data-note-tab="preview" data-i18n="preview" aria-pressed="false">预览</button>
+          </div>
+          <button id="extract-text" type="button" class="mini extract-btn" data-i18n="extract">提取文字</button>
+          <span id="note-status" class="muted note-status" aria-live="polite"></span>
+        </div>
+        <textarea id="note-editor" placeholder="这本书的 Markdown 笔记，自动保存到本地…" data-i18n-ph="notePh" aria-label="书籍笔记" data-i18n-aria="bookNoteAria"></textarea>
+        <div id="note-preview" class="article" hidden></div>
+        <h2 data-i18n="annotations">批注</h2>
+        <p class="muted anno-hint" data-i18n="annoHint">在正文里选中文字即可高亮、划线、写评论。</p>
+        <div class="anno-tools">
+          <input id="anno-search" type="search" placeholder="搜索批注…" data-i18n-ph="annoSearchPh" aria-label="搜索批注" data-i18n-aria="annoSearchAria" autocomplete="off">
+          <select id="anno-color" aria-label="按颜色筛选" data-i18n-aria="annoColorAria">
+            <option value="all" data-i18n="annoAllColors">全部颜色</option>
+            <option value="yellow" data-i18n="colorYellow">黄色</option>
+            <option value="green" data-i18n="colorGreen">绿色</option>
+            <option value="pink" data-i18n="colorPink">粉色</option>
+            <option value="blue" data-i18n="colorBlue">蓝色</option>
+          </select>
+          <select id="anno-kind" aria-label="按类型筛选" data-i18n-aria="annoKindAria">
+            <option value="all" data-i18n="annoAllKinds">全部类型</option>
+            <option value="highlight" data-i18n="kindHighlight">高亮</option>
+            <option value="underline" data-i18n="underline">下划线</option>
+            <option value="comment" data-i18n="kindComment">有评论</option>
+            <option value="legacy" data-i18n="legacyAnno">旧批注</option>
+          </select>
+          <span id="anno-count" class="muted" aria-live="polite"></span>
+        </div>
+        <div id="annotation-list"></div>
       </div>
-      <div id="annotation-list"></div>
     </aside>
+    <div id="reader-backdrop" class="reader-backdrop" hidden></div>
   </div>
   <div id="sel-tools" class="sel-tools" hidden>
     <div class="sel-row">

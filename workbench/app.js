@@ -143,10 +143,13 @@ const DocCore = (() => {
     if (fullLength != null && fullLength > text.length && !text.endsWith("…")) return text + "…";
     return text;
   }
-  /* 路由分类：非文档路由首屏不等文档索引，深链直达书架/导图/实验/数据 */
+  /* 路由分类：非文档路由首屏不等文档索引，深链直达书架/导图/实验/数据；
+     默认首页是书架（空 hash / #/ 都进书架），文档不在导航露出，
+     只保留 #/docs 列表与 #/doc/... 正文深链 */
   function routeKind(hash) {
     const h = String(hash || "");
-    if (h === "#/library") return "library";
+    if (h === "" || h === "#/" || h === "#/library") return "library";
+    if (h === "#/docs") return "home";
     if (h === "#/mindmaps") return "mindmaps";
     if (h === "#/data") return "data";
     if (h === "#/labs") return "labs";
@@ -154,7 +157,7 @@ const DocCore = (() => {
     if (/^#\/mindmap\//.test(h)) return "mindmap";
     if (/^#\/book\//.test(h)) return "book";
     if (/^#\/doc\//.test(h)) return "doc";
-    return "home";
+    return "library";
   }
   return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind };
 })();
@@ -297,7 +300,9 @@ async function route() {
   /* 非文档页不等文档索引：深链首屏立即打开并收起加载骨架 */
   if (DocCore.routeKind(location.hash) !== "doc" && DocCore.routeKind(location.hash) !== "home")
     $("#page-loading").hidden = true;
-  if (location.hash === "#/library") { window.LiveBookLibrary?.show("library"); return; }
+  if (DocCore.routeKind(location.hash) === "library") {
+    window.LiveBookLibrary?.show("library"); return;
+  }
   if (location.hash === "#/mindmaps") { window.LiveBookMindmap?.show("list"); return; }
   if (location.hash === "#/data") { window.LiveBookData?.show(); return; }
   if (location.hash === "#/labs") { window.LiveBookLab?.show("list"); return; }
@@ -336,7 +341,7 @@ async function route() {
     currentDocPath = null;
     tocItems = [];
     window.scrollTo(0, 0);
-    $("#article").innerHTML = `<h1>${esc(t("docNotFound"))}</h1><p>${esc(t("docNotFoundPre"))}<a href="#/">${esc(t("docNotFoundLink"))}</a>${esc(t("docNotFoundPost"))}</p>`;
+    $("#article").innerHTML = `<h1>${esc(t("docNotFound"))}</h1><p>${esc(t("docNotFoundPre"))}<a href="#/docs">${esc(t("docNotFoundLink"))}</a>${esc(t("docNotFoundPost"))}</p>`;
     $("#toc").innerHTML = "";
     document.title = t("docNotFound") + " · LiveBook";
     return;
@@ -406,7 +411,7 @@ $("#toc-toggle").addEventListener("click", () => {
 /* ---------- search ---------- */
 $("#search").addEventListener("input", (e) => {
   query = e.target.value;
-  if (location.hash !== "#/" && location.hash !== "") location.hash = "#/";
+  if (location.hash !== "#/docs") location.hash = "#/docs";
   renderList();
 });
 $("#search").addEventListener("keydown", (e) => {
