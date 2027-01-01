@@ -2049,8 +2049,9 @@ const LB = typeof document !== "undefined" ? (() => {
   function openAnnotationPopover(a, clientX, clientY) {
     const pop = $("#anno-pop");
     pop.hidden = false;
-    pop.style.left = Math.max(8, Math.min(window.innerWidth - 330, clientX - 150)) + "px";
-    pop.style.top = Math.max(8, Math.min(window.innerHeight - 240, clientY + 12)) + "px";
+    const popW = pop.offsetWidth || 320, popH = pop.offsetHeight || 240;
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - popW - 8, clientX - popW / 2)) + "px";
+    pop.style.top = Math.max(8, Math.min(window.innerHeight - popH - 8, clientY + 12)) + "px";
     $("#anno-pop-quote").textContent = a.quote || a.text || "";
     $("#anno-pop-comment").value = a.comment || "";
     $("#anno-pop-save").onclick = async () => {
