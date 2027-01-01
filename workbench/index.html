@@ -260,40 +260,54 @@
 </main>
 
 <main id="map-editor" class="map-editor" hidden>
-  <div class="reader-toolbar">
-    <a class="back" href="#/mindmaps" data-i18n="backMaps">← 导图</a>
+  <div class="map-topbar">
+    <a class="map-back" href="#/mindmaps" aria-label="返回导图" data-i18n-aria="backMapsAria"><span class="ic" data-icon="chevronLeft" aria-hidden="true"></span></a>
     <h1 id="map-title" data-i18n-title="editTitleHint" title="点击标题可重命名">加载中…</h1>
-    <button id="map-rename" type="button" class="mini" data-i18n="rename">重命名</button>
-    <select id="map-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
-    <span id="map-status" class="muted" aria-live="polite"></span>
+    <span id="map-status" class="map-status" aria-live="polite"></span>
   </div>
   <div class="map-layout">
     <section id="map-stage" class="map-stage" aria-label="思维导图画布" data-i18n-aria="mapStageAria">
       <div id="map-world"></div>
-      <div class="map-float map-actions">
-        <button id="node-child" type="button"><span data-i18n="nodeChild">＋ 子节点</span> <kbd>Tab</kbd></button>
-        <button id="node-sibling" type="button"><span data-i18n="nodeSibling">＋ 同级</span> <kbd>Enter</kbd></button>
-        <button id="node-delete" type="button"><span data-i18n="delete">删除</span> <kbd>Del</kbd></button>
-        <button id="node-rename" type="button" data-i18n="rename">重命名</button>
-        <span class="toolbar-sep"></span>
-        <button id="map-snapshot" type="button" data-i18n="saveVersion">保存版本</button>
-        <button id="map-history" type="button" data-i18n="history" aria-pressed="false">历史</button>
-        <button id="map-export" type="button" data-i18n="exportJson">导出 JSON</button>
-      </div>
-      <div class="map-float map-zoom">
-        <button id="map-zoom-out" type="button" aria-label="缩小" data-i18n-aria="zoomOut">−</button>
+      <div class="map-float map-zoom" role="group" aria-label="缩放" data-i18n-aria="zoomAria">
+        <button id="map-zoom-out" type="button" aria-label="缩小" data-i18n-aria="zoomOut"><span class="ic" data-icon="minus" aria-hidden="true"></span></button>
         <span id="map-zoom-pct">100%</span>
-        <button id="map-zoom-in" type="button" aria-label="放大" data-i18n-aria="zoomIn">＋</button>
-        <button id="map-fit" type="button" data-i18n="fitView">适应</button>
+        <button id="map-zoom-in" type="button" aria-label="放大" data-i18n-aria="zoomIn"><span class="ic" data-icon="plus" aria-hidden="true"></span></button>
+        <button id="map-fit" type="button" aria-label="适应画布" data-i18n-aria="fitView"><span class="ic" data-icon="fit" aria-hidden="true"></span></button>
       </div>
-      <p class="map-hint"><kbd>Tab</kbd> <span data-i18n="hintChild">子节点</span> · <kbd>Enter</kbd> <span data-i18n="hintSibling">同级</span> · <kbd data-i18n="hintRenameKey">双击</kbd> <span data-i18n="hintRename">改名</span> · <span data-i18n="hintDragParent">拖节点换父</span> · <span data-i18n="hintDragPan">拖空白平移</span> · <span data-i18n="hintWheel">滚轮缩放</span></p>
+      <nav class="map-float map-actions" aria-label="导图操作" data-i18n-aria="mapActionsAria">
+        <button id="node-child" type="button"><span class="ic" data-icon="child" aria-hidden="true"></span><span data-i18n="nodeChildShort">子节点</span></button>
+        <button id="node-sibling" type="button"><span class="ic" data-icon="sibling" aria-hidden="true"></span><span data-i18n="nodeSiblingShort">同级</span></button>
+        <button id="node-rename" type="button"><span class="ic" data-icon="pencil" aria-hidden="true"></span><span data-i18n="editNode">编辑</span></button>
+        <button id="node-delete" type="button" class="is-danger"><span class="ic" data-icon="trash" aria-hidden="true"></span><span data-i18n="delete">删除</span></button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button id="map-undo" type="button" disabled><span class="ic" data-icon="undo" aria-hidden="true"></span><span data-i18n="undo">撤销</span></button>
+        <button id="map-redo" type="button" disabled><span class="ic" data-icon="redo" aria-hidden="true"></span><span data-i18n="redo">重做</span></button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button id="map-outline" type="button" aria-pressed="false"><span class="ic" data-icon="outline" aria-hidden="true"></span><span data-i18n="outlineView">大纲</span></button>
+        <button id="map-export" type="button"><span class="ic" data-icon="export" aria-hidden="true"></span><span data-i18n="export">导出</span></button>
+        <button id="map-more" type="button" aria-haspopup="menu"><span class="ic" data-icon="more" aria-hidden="true"></span><span data-i18n="moreActions">更多</span></button>
+      </nav>
+      <p class="map-hint"><kbd>Tab</kbd> <span data-i18n="hintChild">子节点</span> · <kbd>Enter</kbd> <span data-i18n="hintSibling">同级</span> · <kbd data-i18n="hintRenameKey">双击</kbd> <span data-i18n="hintRename">改名</span> · <span data-i18n="hintDragParent">拖节点换父</span> · <span data-i18n="hintDragPan">拖空白平移</span> · <span data-i18n="hintWheel">滚轮缩放</span> · <kbd>Ctrl+Z</kbd> <span data-i18n="undo">撤销</span></p>
+      <div id="map-sheet" class="map-sheet" hidden role="menu"></div>
+      <div id="map-context" class="map-context" hidden role="menu"></div>
     </section>
+    <aside id="outline-panel" class="outline-panel" hidden>
+      <div class="outline-head">
+        <h2 data-i18n="outlineView">大纲</h2>
+        <button id="outline-close" type="button" aria-label="关闭" data-i18n-aria="close"><span class="ic" data-icon="x" aria-hidden="true"></span></button>
+      </div>
+      <div id="outline-list" class="outline-list"></div>
+    </aside>
     <aside id="history-panel" class="history-panel" hidden>
       <h2 data-i18n="historyTitle">历史版本</h2>
       <p class="muted" data-i18n="historyHint">自动快照与手动保存，最近 20 个。</p>
       <div id="version-list"></div>
     </aside>
   </div>
+  <select id="map-book" hidden aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
+  <button id="map-rename" type="button" hidden data-i18n="rename">重命名</button>
+  <button id="map-snapshot" type="button" hidden data-i18n="saveVersion">保存版本</button>
+  <button id="map-history" type="button" hidden aria-pressed="false" data-i18n="history">历史</button>
 </main>
 
 <main id="labs" class="page" hidden>

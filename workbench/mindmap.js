@@ -58,31 +58,114 @@ const MindmapCore = (() => {
     return true;
   }
 
-  const NODE_H = 38, SLOT = 54, COL = 236;
-  /* 节点宽度按字号/内边距算：根节点 15.5px 字 + 左右 20px 内边距，
-     普通节点 13px 字 + 左右 14px；再留余量，长标题才截断省略。
-     此前统一按普通节点算，「中心主题」被截成「中心…」。 */
-  const nodeWidth = (text, isRoot) => {
-    let w = isRoot ? 52 : 40;
-    for (const ch of String(text)) w += ch.charCodeAt(0) > 255 ? (isRoot ? 17 : 15) : (isRoot ? 9.5 : 8.5);
-    return Math.max(isRoot ? 124 : 96, Math.min(240, Math.ceil(w)));
-  };
-  /* 左到右树形布局：返回 Map id -> {x,y,w,h,depth}，折叠子树不占位 */
+  /* 一级分支配色体系：每个一级分支一色，其下子节点同色系，
+     连线、边框、缩略图、大纲圆点共用同一套 */
+  const BRANCH_COLORS = ["#2563eb", "#ea580c", "#16a34a", "#9333ea", "#dc2626", "#0891b2", "#db2777", "#65a30d"];
+  const branchColor = (i) => BRANCH_COLORS[((i % BRANCH_COLORS.length) + BRANCH_COLORS.length) % BRANCH_COLORS.length];
+  const COL = 252, GAP_Y = 16;
+  /* 节点尺寸：长文字换行增高不截断。按字宽估行数，宽度封顶后折行 */
+  function nodeSize(text, depth) {
+    const root = depth === 0, stage = depth === 1;
+    const padX = root ? 44 : stage ? 34 : 30;
+    const maxW = root ? 300 : stage ? 248 : 228;
+    const minW = root ? 132 : stage ? 108 : 92;
+    let tw = 0;
+    for (const ch of String(text || "")) tw += ch.charCodeAt(0) > 255 ? (root ? 16.5 : 14.5) : (root ? 9.5 : 8.2);
+    const w = Math.max(minW, Math.min(maxW, Math.ceil(tw + padX)));
+    const lines = Math.max(1, Math.ceil(tw / Math.max(40, w - padX + 6)));
+    const lineH = root ? 23 : 20;
+    const h = Math.max(root ? 52 : stage ? 44 : 40, lines * lineH + (root ? 24 : 18));
+    return { w, h, lines };
+  }
+  const nodeWidth = (text, isRoot) => nodeSize(text, isRoot ? 0 : 2).w;
+  /* 左到右树形布局：变量高度，折叠子树不占位；branch=所属一级分支序号 */
   function layout(root) {
     const pos = new Map();
     const visible = (n) => (n.collapsed ? [] : n.children);
-    function height(n) {
+    function height(n, depth) {
       const kids = visible(n);
-      return kids.length ? kids.reduce((s, c) => s + height(c), 0) : SLOT;
+      const own = nodeSize(n.text, depth).h + GAP_Y;
+      return kids.length ? Math.max(own, kids.reduce((s, c) => s + height(c, depth + 1), 0)) : own;
     }
-    function place(n, depth, top) {
-      const h = height(n);
-      pos.set(n.id, { x: depth * COL, y: top + h / 2 - NODE_H / 2, w: nodeWidth(n.text, depth === 0), h: NODE_H, depth });
+    function place(n, depth, top, branch) {
+      const h = height(n, depth);
+      const size = nodeSize(n.text, depth);
+      pos.set(n.id, { x: depth * COL, y: top + h / 2 - size.h / 2, w: size.w, h: size.h, depth, branch });
       let y = top;
-      for (const c of visible(n)) { place(c, depth + 1, y); y += height(c); }
+      visible(n).forEach((c, i) => {
+        place(c, depth + 1, y, depth === 0 ? i : branch);
+        y += height(c, depth + 1);
+      });
     }
-    place(root, 0, 0);
+    place(root, 0, 0, -1);
     return pos;
+  }
+  /* 大纲行（幕布式）：可见节点按树序，带层级与折叠状态 */
+  function outlineRows(root) {
+    const rows = [];
+    const walk = (n, depth, branch) => {
+      rows.push({ id: n.id, text: n.text, depth, branch, collapsed: !!n.collapsed, hasChildren: n.children.length > 0, childCount: n.children.length });
+      if (!n.collapsed) n.children.forEach((c, i) => walk(c, depth + 1, depth === 0 ? i : branch));
+    };
+    if (root) walk(root, 0, -1);
+    return rows;
+  }
+  /* 导出 Markdown 大纲：标题 + 缩进列表，折叠节点也全量导出 */
+  function toMarkdown(root, title) {
+    if (!root) return "";
+    const lines = ["# " + String(title || root.text || ""), ""];
+    const walk = (n, depth) => {
+      lines.push("  ".repeat(depth) + "- " + String(n.text || "").replace(/\s+/g, " "));
+      n.children.forEach((c) => walk(c, depth + 1));
+    };
+    root.children.forEach((c) => walk(c, 0));
+    return lines.join("\n") + "\n";
+  }
+  /* 撤销栈纯逻辑：past/future 存快照字符串，上限封顶 */
+  function pushHistory(stack, snapshot, limit = 50) {
+    const past = [...stack.past, snapshot].slice(-limit);
+    return { past, future: [] };
+  }
+  function undoHistory(stack, current) {
+    if (!stack.past.length) return null;
+    return {
+      state: stack.past[stack.past.length - 1],
+      stack: { past: stack.past.slice(0, -1), future: [current, ...stack.future].slice(0, 50) },
+    };
+  }
+  function redoHistory(stack, current) {
+    if (!stack.future.length) return null;
+    return {
+      state: stack.future[0],
+      stack: { past: [...stack.past, current].slice(-50), future: stack.future.slice(1) },
+    };
+  }
+  /* 手势判定：长按（静止够久）/ 双击（间隔够短且同节点） */
+  const isLongPress = (ms, dist) => ms >= 480 && dist <= 10;
+  const isDoubleTap = (gapMs, sameNode) => !!sameNode && gapMs >= 0 && gapMs <= 320;
+  /* 列表缩略预览：真实布局等比缩进卡片盒，节点/连线/分支色与编辑器一致 */
+  function thumbPreview(root, boxW = 248, boxH = 132) {
+    if (!root) return { nodes: [], edges: [], w: boxW, h: boxH };
+    const pos = layout(root);
+    const maxX = Math.max(...[...pos.values()].map((p) => p.x + p.w));
+    const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h));
+    const k = Math.min((boxW - 20) / maxX, (boxH - 20) / maxY, 0.62);
+    const ox = (boxW - maxX * k) / 2, oy = (boxH - maxY * k) / 2;
+    const nodes = [], edges = [];
+    const walk = (n) => {
+      const p = pos.get(n.id);
+      if (!p) return;
+      nodes.push({ id: n.id, text: n.text, depth: p.depth, branch: p.branch,
+        x: ox + p.x * k, y: oy + p.y * k, w: Math.max(14, p.w * k), h: Math.max(9, p.h * k) });
+      (n.collapsed ? [] : n.children).forEach((c) => {
+        const q = pos.get(c.id);
+        if (q) edges.push({ branch: q.branch, x1: ox + (p.x + p.w) * k, y1: oy + (p.y + p.h / 2) * k,
+          x2: ox + q.x * k, y2: oy + (q.y + q.h / 2) * k });
+        walk(c);
+      });
+    };
+    walk(root);
+    return { nodes, edges, w: boxW, h: boxH, k };
   }
 
   /* 导入校验：结构合法才接受，缺 id / 重复 id 重新生成 */
@@ -162,7 +245,7 @@ const MindmapCore = (() => {
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, nodeSize, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData, BRANCH_COLORS, branchColor, outlineRows, toMarkdown, pushHistory, undoHistory, redoHistory, isLongPress, isDoubleTap, thumbPreview };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -244,10 +327,12 @@ if (typeof document !== "undefined") (() => {
     $("#map-empty").hidden = maps.length > 0;
     $("#map-empty").textContent = t("mapEmpty"); /* 加载失败文案不污染空状态 */
     $("#map-grid").innerHTML = maps.map((m) => {
-      const th = C.thumbData(m.root);
-      const thumb = `<span class="map-thumb" aria-hidden="true"><span class="map-thumb-root">${esc(th.root)}</span>${
-        th.branches.map((b) => `<span class="map-thumb-branch">${esc(b)}</span>`).join("")}${
-        th.more ? `<span class="map-thumb-more">${esc(t("moreBranches", th.more))}</span>` : ""}</span>`;
+      const pv = C.thumbPreview(m.root);
+      const thumb = `<span class="map-thumb" aria-hidden="true"><svg viewBox="0 0 ${pv.w} ${pv.h}" preserveAspectRatio="xMidYMid meet">${
+        pv.edges.map((e) => `<path d="M${e.x1.toFixed(1)} ${e.y1.toFixed(1)} C${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y1.toFixed(1)}, ${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y2.toFixed(1)}, ${e.x2.toFixed(1)} ${e.y2.toFixed(1)}" fill="none" stroke="${C.branchColor(e.branch)}" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>`).join("")}${
+        pv.nodes.map((n) => `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${n.depth === 0 ? " is-root" : ""}" style="--branch:${n.depth === 0 ? "var(--primary)" : C.branchColor(n.branch)}"/>${
+          n.w > 34 && n.h > 13 ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${n.depth === 0 ? " is-root" : ""}">${esc(String(n.text).slice(0, Math.max(2, Math.floor(n.w / 11))))}</text>` : ""}</g>`).join("")
+      }</svg></span>`;
       /* 分支名只在左侧预览里出现一次，右侧不再用标签重复一遍 */
       return `
       <article class="map-card has-thumb">
@@ -306,6 +391,40 @@ if (typeof document !== "undefined") (() => {
   let view = { x: 60, y: 40, k: 1 };
   let viewTouched = false; /* 用户手动平移/缩放过后，resize 不再自动 fit 抢视图 */
   let saveTimer = null, lastSnapshot = 0;
+  let hist = { past: [], future: [] };
+  const snapState = () => JSON.stringify({ root: cur.root, selected });
+  function recordHistory() {
+    if (!cur) return;
+    hist = C.pushHistory(hist, snapState());
+    updateUndoButtons();
+  }
+  function updateUndoButtons() {
+    const u = $("#map-undo"), r = $("#map-redo");
+    if (u) u.disabled = !hist.past.length;
+    if (r) r.disabled = !hist.future.length;
+    const del = $("#node-delete");
+    if (del) del.disabled = !cur || selected === cur.root.id;
+  }
+  function applyHistoryState(state) {
+    const parsed = JSON.parse(state);
+    cur.root = parsed.root;
+    selected = C.find(cur.root, parsed.selected) ? parsed.selected : cur.root.id;
+    render(); scheduleSave(true); updateUndoButtons();
+  }
+  function doUndo() {
+    if (!cur) return;
+    const out = C.undoHistory(hist, snapState());
+    if (!out) return;
+    hist = out.stack;
+    applyHistoryState(out.state);
+  }
+  function doRedo() {
+    if (!cur) return;
+    const out = C.redoHistory(hist, snapState());
+    if (!out) return;
+    hist = out.stack;
+    applyHistoryState(out.state);
+  }
 
   async function renderBookOptions() {
     if (!cur) return;
@@ -321,6 +440,7 @@ if (typeof document !== "undefined") (() => {
     cur = map;
     if (!cur) { $("#map-title").textContent = t("mapNotFound"); $("#map-world").innerHTML = ""; return; }
     selected = cur.root.id;
+    hist = { past: [], future: [] };
     $("#map-title").textContent = cur.title;
     document.title = cur.title + " · LiveBook";
     await renderBookOptions();
@@ -388,6 +508,8 @@ if (typeof document !== "undefined") (() => {
   /* 平移/缩放只改 world 的 transform，不重建节点（拖拽、平移、滚轮每帧走这里） */
   function applyView() {
     $("#map-world").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    const stage = $("#map-stage");
+    if (stage) stage.style.backgroundPosition = `${view.x % 24}px ${view.y % 24}px, 0 0`;
     const pct = $("#map-zoom-pct");
     if (pct) pct.textContent = Math.round(view.k * 100) + "%";
   }
@@ -396,23 +518,22 @@ if (typeof document !== "undefined") (() => {
     const pos = C.layout(cur.root);
     const world = $("#map-world");
     applyView();
-    const BRANCH = ["#1a73e8", "#e8710a", "#188038", "#9334e6", "#d93025", "#0097a7", "#c2185b", "#5f6368"];
     let edges = "", nodes = "";
-    const walk = (n, branch) => {
+    const walk = (n) => {
       const p = pos.get(n.id);
       const kids = n.collapsed ? [] : n.children;
-      kids.forEach((c, i) => {
-        const color = p.depth === 0 ? BRANCH[i % BRANCH.length] : branch;
+      kids.forEach((c) => {
         const q = pos.get(c.id);
-        const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, mx = (x1 + x2) / 2;
-        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" stroke="${color}"/>`;
-        walk(c, color);
+        const color = C.branchColor(q.branch);
+        const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, mx = x1 + Math.max(28, (x2 - x1) * 0.52);
+        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${x2 - Math.max(28, (x2 - x1) * 0.52)} ${y2}, ${x2} ${y2}" stroke="${color}" stroke-width="${p.depth === 0 ? 2.8 : p.depth === 1 ? 2.2 : 1.8}"/>`;
+        walk(c);
       });
       const root = n === cur.root;
       const tier = root ? " root" : p.depth === 1 ? " stage" : " sub";
       const nodeStyle = root
-        ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;background:var(--primary);color:var(--primary-ink);border-color:var(--primary)`
-        : `left:${p.x}px;top:${p.y}px;width:${p.w}px;--branch:${branch}`;
+        ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;min-height:${p.h}px`
+        : `left:${p.x}px;top:${p.y}px;width:${p.w}px;min-height:${p.h}px;--branch:${C.branchColor(p.branch)}`;
       nodes += `<div class="mm-node${tier}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
         tabindex="0" role="treeitem" aria-selected="${n.id === selected}" aria-label="${esc(n.text)}"
         style="${nodeStyle}" title="${esc(n.text)}">
@@ -420,7 +541,7 @@ if (typeof document !== "undefined") (() => {
         ${n.children.length ? `<button type="button" class="mm-toggle" data-toggle="${n.id}" aria-label="${n.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!n.collapsed}">${n.collapsed ? "+" + (C.count(n) - 1) : "−"}</button>` : ""}
       </div>`;
     };
-    walk(cur.root, "#18181b");
+    walk(cur.root);
     const maxX = Math.max(...[...pos.values()].map((p) => p.x + p.w)) + 80;
     const maxY = Math.max(...[...pos.values()].map((p) => p.y + p.h)) + 80;
     world.innerHTML = `<svg class="mm-edges" width="${maxX}" height="${maxY}">${edges}</svg>${nodes}`;
@@ -429,6 +550,8 @@ if (typeof document !== "undefined") (() => {
       el.addEventListener("dblclick", () => startEdit(el.dataset.id));
     });
     world.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
+    renderOutline();
+    updateUndoButtons();
     world.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
       const hit = C.find(cur.root, b.dataset.toggle);
       hit.node.collapsed = !hit.node.collapsed;
@@ -461,6 +584,8 @@ if (typeof document !== "undefined") (() => {
       n.classList.toggle("selected", on);
       n.setAttribute("aria-selected", on ? "true" : "false");
     });
+    document.querySelectorAll(".outline-row").forEach((n) => n.classList.toggle("selected", n.dataset.id === id));
+    updateUndoButtons();
     if (!focus || !cur) return;
     /* 焦点跟随：键盘选中后把焦点给节点元素并确保在视口内 */
     const pos = C.layout(cur.root).get(id);
@@ -491,7 +616,7 @@ if (typeof document !== "undefined") (() => {
     let done = false;
     const commit = (save) => {
       if (done) return; done = true;
-      if (save && input.value.trim()) { hit.node.text = input.value.trim(); scheduleSave(true); }
+      if (save && input.value.trim() && input.value.trim() !== hit.node.text) { recordHistory(); hit.node.text = input.value.trim(); scheduleSave(true); }
       render();
     };
     input.addEventListener("blur", () => commit(true));
@@ -504,20 +629,23 @@ if (typeof document !== "undefined") (() => {
   }
   function addChild() {
     if (!cur) return;
+    recordHistory();
     const node = C.addChild(cur.root, selected, t("newNode"));
     if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
   }
   function addSibling() {
     if (!cur) return;
+    if (!C.find(cur.root, selected)?.parent) { addChild(); return; }
+    recordHistory();
     const node = C.addSibling(cur.root, selected, t("newNode"));
     if (node) { selected = node.id; render(); scheduleSave(true); startEdit(node.id); }
-    else addChild();
   }
   function removeSelected() {
     if (!cur) return;
     const hit = C.find(cur.root, selected);
     if (!hit || !hit.parent) return;
     const parentId = hit.parent.id;
+    recordHistory();
     if (C.remove(cur.root, selected)) { selected = parentId; render(); scheduleSave(true); }
   }
 
@@ -534,6 +662,14 @@ if (typeof document !== "undefined") (() => {
     const viewStart = { x: view.x, y: view.y };
     const threshold = C.dragThreshold(e.pointerType);
     let dragging = false, target = null, cancelled = false;
+    const downAt = Date.now();
+    let longTimer = setTimeout(() => {
+      if (!dragging && C.isLongPress(Date.now() - downAt, Math.hypot(lastX - startX, lastY - startY))) {
+        if (navigator.vibrate) navigator.vibrate(12);
+        finish(false);
+        openContextMenu(id, lastX, lastY);
+      }
+    }, 500);
     let lastX = startX, lastY = startY, panRaf = 0;
     const paint = () => {
       /* 边缘自动平移改了 view，节点位移要扣掉平移量才跟得住指针 */
@@ -565,11 +701,13 @@ if (typeof document !== "undefined") (() => {
     const move = (ev) => {
       if (ev.pointerId !== activePointer) return;
       lastX = ev.clientX; lastY = ev.clientY;
+      if (Math.hypot(lastX - startX, lastY - startY) > 10) clearTimeout(longTimer);
       if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < threshold) return;
       if (!dragging) { dragging = true; el.classList.add("dragging"); panRaf = requestAnimationFrame(edgeLoop); }
       paint();
     };
     const finish = (commit) => {
+      clearTimeout(longTimer);
       cancelActiveDrag = null;
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
@@ -580,10 +718,21 @@ if (typeof document !== "undefined") (() => {
       el.classList.remove("dragging");
       el.style.transform = "";
       document.querySelectorAll(".mm-node").forEach((n) => n.classList.remove("drop-child", "drop-before", "drop-after"));
-      if (dragging && commit && target && C.move(cur.root, id, target.id, target.mode)) scheduleSave(true);
+      if (dragging && commit && target) { recordHistory(); if (C.move(cur.root, id, target.id, target.mode)) scheduleSave(true); else { hist.past.pop(); updateUndoButtons(); } }
       if (dragging) render();
     };
-    const up = (ev) => { if (ev.pointerId === activePointer) finish(true); };
+    const up = (ev) => {
+      if (ev.pointerId !== activePointer) return;
+      const wasDragging = dragging;
+      finish(true);
+      if (!wasDragging && ev.pointerType === "touch") {
+        const now = Date.now();
+        if (C.isDoubleTap(now - (startDrag._lastTapAt || 0), startDrag._lastTapId === id)) {
+          startDrag._lastTapAt = 0; startDrag._lastTapId = null;
+          startEdit(id);
+        } else { startDrag._lastTapAt = now; startDrag._lastTapId = id; }
+      }
+    };
     const cancel = (ev) => { if (ev.pointerId === activePointer) { cancelled = true; finish(false); } };
     const onKey = (ev) => {
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancelled = true; finish(false); }
@@ -593,6 +742,122 @@ if (typeof document !== "undefined") (() => {
     document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", onKey, true);
     cancelActiveDrag = () => { cancelled = true; finish(false); };
+  }
+  /* ---------- 大纲（幕布式列表） ---------- */
+  function renderOutline() {
+    const list = $("#outline-list");
+    if (!list || !cur || $("#outline-panel").hidden) return;
+    list.innerHTML = C.outlineRows(cur.root).map((r) => `
+      <div class="outline-row${r.id === selected ? " selected" : ""}" data-id="${r.id}" style="--depth:${r.depth};--branch:${r.depth === 0 ? "var(--primary)" : C.branchColor(r.branch)}">
+        ${r.hasChildren
+          ? `<button type="button" class="outline-toggle" data-outline-toggle="${r.id}" aria-label="${r.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!r.collapsed}">${ic(r.collapsed ? "chevronRight" : "chevronDown")}</button>`
+          : `<span class="outline-dot" aria-hidden="true"></span>`}
+        <button type="button" class="outline-text" data-outline-pick="${r.id}">${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
+        <button type="button" class="outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}">${ic("plus")}</button>
+      </div>`).join("");
+    list.querySelectorAll("[data-outline-pick]").forEach((b) => b.addEventListener("click", () => {
+      select(b.dataset.outlinePick, true);
+      if (window.innerWidth <= 820) toggleOutline(false);
+    }));
+    list.querySelectorAll("[data-outline-toggle]").forEach((b) => b.addEventListener("click", () => {
+      const hit = C.find(cur.root, b.dataset.outlineToggle);
+      if (hit) { hit.node.collapsed = !hit.node.collapsed; render(); scheduleSave(false); }
+    }));
+    list.querySelectorAll("[data-outline-add]").forEach((b) => b.addEventListener("click", () => {
+      selected = b.dataset.outlineAdd;
+      addChild();
+    }));
+  }
+  function toggleOutline(force) {
+    const panel = $("#outline-panel");
+    panel.hidden = force !== undefined ? !force : !panel.hidden;
+    $("#map-outline").setAttribute("aria-pressed", panel.hidden ? "false" : "true");
+    if (!panel.hidden) renderOutline();
+  }
+  /* ---------- 底部菜单（导出 / 更多）与长按菜单 ---------- */
+  function rescueBookSelect() {
+    const sel = $("#map-book");
+    if (sel && sel.closest("#map-sheet")) {
+      sel.hidden = true;
+      $("#map-editor").appendChild(sel);
+    }
+  }
+  function closeSheets() {
+    rescueBookSelect();
+    $("#map-sheet").hidden = true;
+    $("#map-context").hidden = true;
+  }
+  function openSheet(items) {
+    rescueBookSelect();
+    const sheet = $("#map-sheet");
+    sheet.innerHTML = items.map((it, i) => it.html
+      ? `<div class="map-sheet-row">${it.html}</div>`
+      : `<button type="button" class="map-sheet-item${it.danger ? " is-danger" : ""}" data-sheet="${i}">${ic(it.icon)}<span>${esc(it.label)}</span></button>`).join("");
+    sheet.hidden = false;
+    sheet.querySelectorAll("[data-sheet]").forEach((b) => b.addEventListener("click", () => {
+      closeSheets();
+      items[Number(b.dataset.sheet)].run();
+    }));
+    const bookSel = sheet.querySelector("#map-book-slot");
+    if (bookSel) {
+      bookSel.appendChild($("#map-book"));
+      $("#map-book").hidden = false;
+    }
+  }
+  function openExportSheet() {
+    if (!cur) return;
+    openSheet([
+      { icon: "file", label: t("exportJson"), run: () => exportMap(cur) },
+      { icon: "note", label: t("exportMarkdown"), run: () => {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([C.toMarkdown(cur.root, cur.title)], { type: "text/markdown" }));
+          a.download = `${cur.title || t("mapFileFallback")}.md`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        } },
+      { icon: "outline", label: t("copyOutline"), run: async () => {
+          try { await navigator.clipboard.writeText(C.toMarkdown(cur.root, cur.title)); showToastMsg(t("outlineCopied")); }
+          catch (_) { showToastMsg(t("copyFailedShort")); }
+        } },
+    ]);
+  }
+  function openMoreSheet() {
+    if (!cur) return;
+    openSheet([
+      { icon: "pencil", label: t("rename"), run: () => $("#map-rename").click() },
+      { html: `<span class="map-sheet-label">${ic("link")}<span>${esc(t("linkedBook"))}</span></span><span id="map-book-slot"></span>` },
+      { icon: "save", label: t("saveVersion"), run: () => $("#map-snapshot").click() },
+      { icon: "history", label: t("history"), run: () => $("#map-history").click() },
+      { icon: "fit", label: t("fitView"), run: () => fit() },
+    ]);
+  }
+  function openContextMenu(id, clientX, clientY) {
+    const hit = C.find(cur.root, id);
+    if (!hit) return;
+    select(id);
+    const menu = $("#map-context");
+    const items = [
+      { icon: "child", label: t("addChildHere"), run: () => addChild() },
+      ...(hit.parent ? [{ icon: "sibling", label: t("addSiblingHere"), run: () => addSibling() }] : []),
+      { icon: "pencil", label: t("editNode"), run: () => startEdit(id) },
+      ...(hit.node.children.length
+        ? [{ icon: hit.node.collapsed ? "chevronRight" : "chevronDown",
+             label: hit.node.collapsed ? t("expandNode") : t("collapseNode"),
+             run: () => { hit.node.collapsed = !hit.node.collapsed; render(); scheduleSave(false); } }]
+        : []),
+      ...(hit.parent ? [{ icon: "trash", label: t("delete"), danger: true, run: () => removeSelected() }] : []),
+    ];
+    menu.innerHTML = items.map((it, i) =>
+      `<button type="button" class="map-sheet-item${it.danger ? " is-danger" : ""}" data-ctx="${i}">${ic(it.icon)}<span>${esc(it.label)}</span></button>`).join("");
+    const stage = $("#map-stage").getBoundingClientRect();
+    menu.hidden = false;
+    const mw = menu.offsetWidth || 190, mh = menu.offsetHeight || items.length * 46;
+    menu.style.left = Math.max(8, Math.min(clientX - stage.left, stage.width - mw - 8)) + "px";
+    menu.style.top = Math.max(8, Math.min(clientY - stage.top + 10, stage.height - mh - 8)) + "px";
+    menu.querySelectorAll("[data-ctx]").forEach((b) => b.addEventListener("click", () => {
+      closeSheets();
+      items[Number(b.dataset.ctx)].run();
+    }));
   }
   function bindStage() {
     const stage = $("#map-stage");
@@ -649,6 +914,13 @@ if (typeof document !== "undefined") (() => {
       document.addEventListener("pointerup", done);
       document.addEventListener("pointercancel", done);
     });
+    stage.addEventListener("pointerdown", (e) => {
+      if (!e.target.closest("#map-sheet, #map-context, .map-actions, .map-zoom")) closeSheets();
+    });
+    stage.addEventListener("contextmenu", (e) => {
+      const node = e.target.closest(".mm-node");
+      if (node) { e.preventDefault(); openContextMenu(node.dataset.id, e.clientX, e.clientY); }
+    });
     stage.addEventListener("wheel", (e) => {
       e.preventDefault();
       viewTouched = true;
@@ -666,7 +938,9 @@ if (typeof document !== "undefined") (() => {
       const ae = document.activeElement;
       const inStage = ae === document.body || ae.closest("#map-stage");
       if (!inStage && ["Tab", "Enter", "Delete", "Backspace", "F2", "Home", "End"].includes(e.key)) return;
-      if (e.key === "Tab") { e.preventDefault(); addChild(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); doRedo(); }
+      else if (e.key === "Tab") { e.preventDefault(); addChild(); }
       else if (e.key === "Enter") { e.preventDefault(); addSibling(); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); }
       else if (e.key === "F2") { e.preventDefault(); startEdit(selected); }
@@ -732,7 +1006,12 @@ if (typeof document !== "undefined") (() => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(fit, 150);
     });
-    $("#map-export").addEventListener("click", () => exportMap(cur));
+    $("#map-export").addEventListener("click", openExportSheet);
+    $("#map-more").addEventListener("click", openMoreSheet);
+    $("#map-undo").addEventListener("click", doUndo);
+    $("#map-redo").addEventListener("click", doRedo);
+    $("#map-outline").addEventListener("click", () => toggleOutline());
+    $("#outline-close").addEventListener("click", () => toggleOutline(false));
     $("#map-snapshot").addEventListener("click", async () => { if (!cur) return; await snapshotNow(t("manualSave")); $("#map-status").textContent = t("versionSaved"); });
     $("#map-history").addEventListener("click", () => {
       const panel = $("#history-panel");
@@ -777,6 +1056,7 @@ if (typeof document !== "undefined") (() => {
       renderBookOptions().catch(() => {});
       renderVersions().catch(() => {});
       if (!document.querySelector(".mm-edit")) render(); // 编辑节点中不打断输入
+      renderOutline();
     }
   });
   bind();
