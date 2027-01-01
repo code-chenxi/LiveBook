@@ -123,11 +123,18 @@ const MindmapCore = (() => {
   }
   const clampZoom = (k) => Math.max(0.25, Math.min(2.2, k));
 
+  /* 双指捏合：以捏合中心为锚点缩放，中心下的画布点保持不动 */
+  function pinchView(view, startDist, curDist, cx, cy) {
+    if (!startDist || startDist <= 0) return { ...view };
+    const k = clampZoom(view.k * (curDist / startDist));
+    const ratio = k / view.k;
+    return { k, x: cx - (cx - view.x) * ratio, y: cy - (cy - view.y) * ratio };
+  }
   /* 自动保存快照：捕获目标导图深拷贝，切导图后定时器仍存回原导图 */
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -466,6 +473,7 @@ if (typeof document !== "undefined") (() => {
   /* 拖拽节点换父/排序；拖空白处平移；滚轮缩放。
      同一时刻只认一根指针（多指冲突防护），pointercancel / Esc 取消拖拽。 */
   let activePointer = null;
+  let cancelActiveDrag = null;
   function startDrag(e, el) {
     if (e.button !== 0 || activePointer !== null) return;
     activePointer = e.pointerId;
@@ -511,6 +519,7 @@ if (typeof document !== "undefined") (() => {
       paint();
     };
     const finish = (commit) => {
+      cancelActiveDrag = null;
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", cancel);
@@ -532,9 +541,41 @@ if (typeof document !== "undefined") (() => {
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", onKey, true);
+    cancelActiveDrag = () => { cancelled = true; finish(false); };
   }
   function bindStage() {
     const stage = $("#map-stage");
+    /* 双指捏合缩放（移动端）：捕获阶段跟踪，开始捏合先取消节点拖拽，
+       捏合期间 activePointer 占位阻止新的拖拽/平移 */
+    const stagePointers = new Map();
+    let pinch = null;
+    stage.addEventListener("pointerdown", (e) => {
+      stagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (stagePointers.size === 2 && cur) {
+        if (cancelActiveDrag) cancelActiveDrag();
+        const [a, b] = [...stagePointers.values()];
+        pinch = { startDist: Math.hypot(a.x - b.x, a.y - b.y), view: { ...view } };
+        activePointer = -1;
+      }
+    }, true);
+    stage.addEventListener("pointermove", (e) => {
+      if (!stagePointers.has(e.pointerId)) return;
+      stagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!pinch || stagePointers.size !== 2) return;
+      const [a, b] = [...stagePointers.values()];
+      const rect = stage.getBoundingClientRect();
+      view = C.pinchView(pinch.view, pinch.startDist,
+        Math.hypot(a.x - b.x, a.y - b.y),
+        (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
+      applyView();
+    }, true);
+    const endPointer = (e) => {
+      stagePointers.delete(e.pointerId);
+      if (stagePointers.size < 2) pinch = null;
+      if (stagePointers.size === 0 && activePointer === -1) activePointer = null;
+    };
+    stage.addEventListener("pointerup", endPointer, true);
+    stage.addEventListener("pointercancel", endPointer, true);
     stage.addEventListener("pointerdown", (e) => {
       if (activePointer !== null) return;
       if (e.target !== stage && e.target.id !== "map-world" && !e.target.classList.contains("mm-edges")) return;
@@ -625,6 +666,7 @@ if (typeof document !== "undefined") (() => {
     $("#node-child").addEventListener("click", addChild);
     $("#node-sibling").addEventListener("click", addSibling);
     $("#node-delete").addEventListener("click", removeSelected);
+    $("#node-rename").addEventListener("click", () => { if (cur && selected) startEdit(selected); });
     $("#map-fit").addEventListener("click", fit);
     $("#map-zoom-in").addEventListener("click", () => { view.k = C.clampZoom(view.k * 1.15); applyView(); });
     $("#map-zoom-out").addEventListener("click", () => { view.k = C.clampZoom(view.k * 0.87); applyView(); });
