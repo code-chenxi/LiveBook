@@ -260,7 +260,7 @@
 <main id="map-editor" class="map-editor" hidden>
   <div class="reader-toolbar">
     <a class="back" href="#/mindmaps" data-i18n="backMaps">← 导图</a>
-    <h1 id="map-title">加载中…</h1>
+    <h1 id="map-title" data-i18n-title="editTitleHint" title="点击标题可重命名">加载中…</h1>
     <button id="map-rename" type="button" class="mini" data-i18n="rename">重命名</button>
     <select id="map-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
     <span id="map-status" class="muted" aria-live="polite"></span>
@@ -321,13 +321,12 @@
   <div class="book-reader-head">
     <a class="back" href="#/labs" data-i18n="backLabs">← 实验</a>
     <span id="lab-lang-badge" class="lab-badge"></span>
-    <h1 id="lab-title">加载中…</h1>
+    <h1 id="lab-title" data-i18n-title="editTitleHint" title="点击标题可重命名">加载中…</h1>
     <button id="lab-rename" type="button" class="mini" data-i18n="rename">重命名</button>
     <select id="lab-book" aria-label="关联书籍" data-i18n-aria="linkedBook"></select>
     <span id="lab-status" class="muted" aria-live="polite"></span>
   </div>
   <div class="map-toolbar">
-    <button id="lab-run" type="button" class="primary-btn lab-run-btn"><span id="lab-run-label">运行</span> <kbd>Ctrl+Enter</kbd></button>
     <button id="lab-sample" type="button" class="mini" data-i18n="fillSample">填充示例</button>
     <button id="lab-clear" type="button" class="mini" data-i18n="clearOutput">清空输出</button>
     <span id="lab-sql-tools" hidden>
@@ -339,7 +338,9 @@
   </div>
   <div class="lab-layout">
     <section class="lab-code-col">
-      <h2 data-i18n="codeTitle">代码</h2>
+      <div class="lab-code-head"><h2 data-i18n="codeTitle">代码</h2>
+        <button id="lab-run" type="button" class="primary-btn lab-run-btn"><span id="lab-run-label">运行</span> <kbd>Ctrl+Enter</kbd></button>
+      </div>
       <div class="lab-code-wrap" aria-label="代码编辑器" data-i18n-aria="codeEditorAria">
         <pre id="lab-lines" aria-hidden="true">1</pre>
         <div class="lab-code-edit">
