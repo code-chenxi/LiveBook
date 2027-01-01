@@ -176,7 +176,21 @@ const DocCore = (() => {
       return { key, items: scored.slice(0, limit) };
     }).filter((g) => g.items.length);
   }
-  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind, globalSearchGroups };
+  /* 路由依赖的模块全局名：defer 脚本下载有先后，app.js 的定时路由可能
+     在 library.js 等模块执行前触发，模块未就绪时 route() 须等它就绪重路由，
+     否则 show 为空操作、深链停在默认书架 */
+  function routeModule(hash) {
+    const kind = routeKind(hash);
+    if (kind === "mindmaps" || kind === "mindmap") return "LiveBookMindmap";
+    if (kind === "labs" || kind === "lab") return "LiveBookLab";
+    if (kind === "data") return "LiveBookData";
+    return "LiveBookLibrary"; /* library/book/home/doc 都由书架模块切页 */
+  }
+  /* 模块是否就绪：avail 为全局名->真值表（浏览器传 window，Node 实测传假表） */
+  function routeReady(hash, avail) {
+    return !!(avail && avail[routeModule(hash)]);
+  }
+  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind, routeModule, routeReady, globalSearchGroups };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
 /* ---------- 站内弹窗：替代原生 confirm/alert/prompt ----------
@@ -423,8 +437,14 @@ function clearStaleSearch(kind) {
   if (kind !== "labs") clear("#lab-search", true);
   if (kind !== "book") { clear("#book-search-input", false); clear("#anno-search", true); }
 }
-async function route() {
+async function route(attempt) {
   const seq = ++routeSeq;
+  /* 深链竞态：目标模块还没下载执行完就等它，每 50ms 重试、上限约 10 秒；
+     期间用户切了别的 hash（seq 变了）就放弃这次等待 */
+  if (!DocCore.routeReady(location.hash, window) && (attempt || 0) < 200) {
+    setTimeout(() => { if (seq === routeSeq) route((attempt || 0) + 1); }, 50);
+    return;
+  }
   clearStaleSearch(DocCore.routeKind(location.hash));
   mobileTitleKey = { library: "navLibrary", book: "navLibrary",
     mindmaps: "navMindmap", mindmap: "navMindmap",
@@ -725,7 +745,7 @@ fetch("index.json")
     if (["doc", "home"].includes(DocCore.routeKind(location.hash))) route();
     $("#page-loading").hidden = true;
   });
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => route());
 document.addEventListener("livebook-lang", () => {
   syncMobileTitle();
   renderStats();
