@@ -330,8 +330,12 @@ if (typeof document !== "undefined") (() => {
       const pv = C.thumbPreview(m.root);
       const thumb = `<span class="map-thumb" aria-hidden="true"><svg viewBox="0 0 ${pv.w} ${pv.h}" preserveAspectRatio="xMidYMid meet">${
         pv.edges.map((e) => `<path d="M${e.x1.toFixed(1)} ${e.y1.toFixed(1)} C${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y1.toFixed(1)}, ${((e.x1 + e.x2) / 2).toFixed(1)} ${e.y2.toFixed(1)}, ${e.x2.toFixed(1)} ${e.y2.toFixed(1)}" fill="none" stroke="${C.branchColor(e.branch)}" stroke-width="1.6" stroke-linecap="round" opacity=".75"/>`).join("")}${
-        pv.nodes.map((n) => `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${n.depth === 0 ? " is-root" : ""}" style="--branch:${n.depth === 0 ? "var(--primary)" : C.branchColor(n.branch)}"/>${
-          n.w > 34 && n.h > 13 ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${n.depth === 0 ? " is-root" : ""}">${esc(String(n.text).slice(0, Math.max(2, Math.floor(n.w / 11))))}</text>` : ""}</g>`).join("")
+        pv.nodes.map((n) => { const root = n.depth === 0;
+          const fs = root ? Math.max(7, Math.min(10.5, n.h * 0.52)) : 10;
+          const chars = Math.max(2, Math.floor((n.w - 6) / (fs * 1.02)));
+          const show = root || (n.w > 34 && n.h > 13);
+          return `<g><rect x="${n.x.toFixed(1)}" y="${n.y.toFixed(1)}" width="${n.w.toFixed(1)}" height="${n.h.toFixed(1)}" rx="${Math.min(7, n.h / 2.4).toFixed(1)}" class="thumb-node${root ? " is-root" : ""}" style="--branch:${root ? "var(--primary)" : C.branchColor(n.branch)}${root ? ";fill:var(--primary);stroke:var(--primary)" : ""}"/>${
+          show ? `<text x="${(n.x + n.w / 2).toFixed(1)}" y="${(n.y + n.h / 2).toFixed(1)}" class="thumb-text${root ? " is-root" : ""}" style="font-size:${fs.toFixed(1)}px${root ? ";fill:var(--primary-ink)" : ""}">${esc(String(n.text).slice(0, chars))}</text>` : ""}</g>`; }).join("")
       }</svg></span>`;
       /* 分支名只在左侧预览里出现一次，右侧不再用标签重复一遍 */
       return `
@@ -526,7 +530,7 @@ if (typeof document !== "undefined") (() => {
         const q = pos.get(c.id);
         const color = C.branchColor(q.branch);
         const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, mx = x1 + Math.max(28, (x2 - x1) * 0.52);
-        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${x2 - Math.max(28, (x2 - x1) * 0.52)} ${y2}, ${x2} ${y2}" stroke="${color}" stroke-width="${p.depth === 0 ? 2.8 : p.depth === 1 ? 2.2 : 1.8}"/>`;
+        edges += `<path d="M${x1} ${y1} C${mx} ${y1}, ${x2 - Math.max(28, (x2 - x1) * 0.52)} ${y2}, ${x2} ${y2}" style="stroke:${color};stroke-width:${p.depth === 0 ? 2.8 : p.depth === 1 ? 2.2 : 1.8}"/>`;
         walk(c);
       });
       const root = n === cur.root;
@@ -584,7 +588,7 @@ if (typeof document !== "undefined") (() => {
       n.classList.toggle("selected", on);
       n.setAttribute("aria-selected", on ? "true" : "false");
     });
-    document.querySelectorAll(".outline-row").forEach((n) => n.classList.toggle("selected", n.dataset.id === id));
+    document.querySelectorAll(".mm-outline-row").forEach((n) => n.classList.toggle("selected", n.dataset.id === id));
     updateUndoButtons();
     if (!focus || !cur) return;
     /* 焦点跟随：键盘选中后把焦点给节点元素并确保在视口内 */
@@ -745,15 +749,15 @@ if (typeof document !== "undefined") (() => {
   }
   /* ---------- 大纲（幕布式列表） ---------- */
   function renderOutline() {
-    const list = $("#outline-list");
-    if (!list || !cur || $("#outline-panel").hidden) return;
+    const list = $("#map-outline-list");
+    if (!list || !cur || $("#map-outline-panel").hidden) return;
     list.innerHTML = C.outlineRows(cur.root).map((r) => `
-      <div class="outline-row${r.id === selected ? " selected" : ""}" data-id="${r.id}" style="--depth:${r.depth};--branch:${r.depth === 0 ? "var(--primary)" : C.branchColor(r.branch)}">
+      <div class="mm-outline-row${r.id === selected ? " selected" : ""}" data-id="${r.id}" style="--depth:${r.depth};--branch:${r.depth === 0 ? "var(--primary)" : C.branchColor(r.branch)}">
         ${r.hasChildren
-          ? `<button type="button" class="outline-toggle" data-outline-toggle="${r.id}" aria-label="${r.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!r.collapsed}">${ic(r.collapsed ? "chevronRight" : "chevronDown")}</button>`
-          : `<span class="outline-dot" aria-hidden="true"></span>`}
-        <button type="button" class="outline-text" data-outline-pick="${r.id}">${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
-        <button type="button" class="outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}">${ic("plus")}</button>
+          ? `<button type="button" class="mm-outline-toggle" data-outline-toggle="${r.id}" aria-label="${r.collapsed ? t("expand") : t("collapse")}" aria-expanded="${!r.collapsed}">${ic(r.collapsed ? "chevronRight" : "chevronDown")}</button>`
+          : `<span class="mm-outline-dot" aria-hidden="true"></span>`}
+        <button type="button" class="mm-outline-text" data-outline-pick="${r.id}">${esc(r.text)}${r.collapsed && r.childCount ? ` <span class="mm-outline-count">+${C.count(C.find(cur.root, r.id).node) - 1}</span>` : ""}</button>
+        <button type="button" class="mm-outline-add" data-outline-add="${r.id}" aria-label="${t("addChildHere")}">${ic("plus")}</button>
       </div>`).join("");
     list.querySelectorAll("[data-outline-pick]").forEach((b) => b.addEventListener("click", () => {
       select(b.dataset.outlinePick, true);
@@ -769,7 +773,7 @@ if (typeof document !== "undefined") (() => {
     }));
   }
   function toggleOutline(force) {
-    const panel = $("#outline-panel");
+    const panel = $("#map-outline-panel");
     panel.hidden = force !== undefined ? !force : !panel.hidden;
     $("#map-outline").setAttribute("aria-pressed", panel.hidden ? "false" : "true");
     if (!panel.hidden) renderOutline();
@@ -1011,7 +1015,7 @@ if (typeof document !== "undefined") (() => {
     $("#map-undo").addEventListener("click", doUndo);
     $("#map-redo").addEventListener("click", doRedo);
     $("#map-outline").addEventListener("click", () => toggleOutline());
-    $("#outline-close").addEventListener("click", () => toggleOutline(false));
+    $("#map-outline-close").addEventListener("click", () => toggleOutline(false));
     $("#map-snapshot").addEventListener("click", async () => { if (!cur) return; await snapshotNow(t("manualSave")); $("#map-status").textContent = t("versionSaved"); });
     $("#map-history").addEventListener("click", () => {
       const panel = $("#history-panel");

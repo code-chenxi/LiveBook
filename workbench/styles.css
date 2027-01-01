@@ -264,7 +264,7 @@ a:hover { text-decoration: underline; }
 .map-stage:active { cursor: grabbing; }
 #map-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .mm-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.mm-edges path { fill: none; stroke: color-mix(in srgb, var(--accent) 55%, var(--border)); stroke-width: 1.8; }
+.mm-edges path { fill: none; } /* 连线颜色由 JS 按分支内联，旧 accent stroke 会覆盖分支色 */
 .mm-node {
   position: absolute; height: 38px; padding: 0 14px;
   display: flex; align-items: center; gap: 6px;
@@ -2470,9 +2470,9 @@ body.lb-dialog-open { overflow: hidden; }
 }
 .map-actions::-webkit-scrollbar { display: none; }
 .map-actions button {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  min-width: 56px; min-height: 52px; padding: 6px 8px; border-radius: 13px;
-  font-size: 11.5px; font-weight: 600; color: var(--text); flex: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-width: 60px; min-height: 54px; padding: 7px 10px; border-radius: 13px;
+  font-size: 11.5px; font-weight: 600; color: var(--text); flex: none; white-space: nowrap;
 }
 .map-actions button .ic-svg { width: 21px; height: 21px; }
 .map-actions button:active { transform: scale(.95); background: var(--surface-2); }
@@ -2515,57 +2515,57 @@ body.lb-dialog-open { overflow: hidden; }
 #map-book-slot { flex: 1; min-width: 0; }
 #map-book-slot #map-book { width: 100%; max-width: none; min-height: 40px; }
 /* 大纲面板：桌面右侧栏，移动底部抽屉 */
-.outline-panel {
+.map-outline-panel {
   position: absolute; z-index: 13; right: 14px; top: 66px; bottom: 96px;
   width: min(330px, calc(100vw - 28px)); display: flex; flex-direction: column;
   background: var(--bg); border: 1px solid var(--border); border-radius: 18px;
   box-shadow: 0 18px 44px rgba(15,23,42,.2); overflow: hidden;
 }
-.outline-panel[hidden] { display: none; }
-.outline-head {
+.map-outline-panel[hidden] { display: none; }
+.mm-outline-head {
   flex: none; display: flex; align-items: center; justify-content: space-between;
   padding: 13px 16px; border-bottom: 1px solid var(--border);
 }
-.outline-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
-.outline-head button {
+.mm-outline-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.mm-outline-head button {
   display: grid; place-items: center; width: 34px; height: 34px;
   border: 0; border-radius: 10px; background: var(--surface-2); color: var(--text); cursor: pointer;
 }
-.outline-list { flex: 1; overflow: auto; padding: 8px; }
-.outline-row {
+.mm-outline-list { flex: 1; overflow: auto; padding: 8px; }
+.mm-outline-row {
   display: flex; align-items: center; gap: 4px;
   padding: 3px 6px 3px calc(6px + var(--depth) * 20px);
   border-radius: 10px; position: relative;
 }
-.outline-row::before {
+.mm-outline-row::before {
   content: ""; position: absolute; left: calc(17px + (var(--depth) - 1) * 20px); top: 0; bottom: 0;
   width: 1.5px; background: color-mix(in srgb, var(--branch) 35%, transparent);
 }
-.outline-row[data-id] { }
-.outline-row.selected { background: color-mix(in srgb, var(--branch) 12%, var(--bg)); }
-.outline-toggle, .outline-add {
+.mm-outline-row[data-id] { }
+.mm-outline-row.selected { background: color-mix(in srgb, var(--branch) 12%, var(--bg)); }
+.mm-outline-toggle, .mm-outline-add {
   display: grid; place-items: center; width: 30px; height: 34px; flex: none;
   border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer;
 }
-.outline-toggle .ic-svg, .outline-add .ic-svg { width: 16px; height: 16px; }
-.outline-add { opacity: 0; }
-.outline-row:hover .outline-add, .outline-row.selected .outline-add { opacity: 1; }
-.outline-dot {
+.mm-outline-toggle .ic-svg, .mm-outline-add .ic-svg { width: 16px; height: 16px; }
+.mm-outline-add { opacity: 0; }
+.mm-outline-row:hover .mm-outline-add, .mm-outline-row.selected .mm-outline-add { opacity: 1; }
+.mm-outline-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: none; margin: 0 11px;
   background: var(--branch);
 }
-.outline-text {
+.mm-outline-text {
   flex: 1; min-width: 0; text-align: left; border: 0; background: none; cursor: pointer;
   color: var(--text); font: inherit; font-size: 14px; line-height: 1.45;
   padding: 7px 4px; overflow-wrap: anywhere;
 }
-.outline-count { color: var(--muted); font-size: 12px; font-weight: 650; }
+.mm-outline-count { color: var(--muted); font-size: 12px; font-weight: 650; }
 /* 导图列表真实缩略预览 */
 .map-thumb { padding: 0; overflow: hidden; background: var(--surface); }
 .map-thumb svg { display: block; width: 100%; height: 100%; }
 .thumb-node { fill: var(--bg); stroke: var(--branch); stroke-width: 1.6; }
 .thumb-node.is-root { fill: var(--primary); stroke: var(--primary); }
-[data-theme="dark"] .thumb-node { fill: #1a1a1e; }
+[data-theme="dark"] .thumb-node:not(.is-root) { fill: #1a1a1e; }
 .thumb-text {
   fill: var(--text); font-size: 10px; font-weight: 600;
   text-anchor: middle; dominant-baseline: central; pointer-events: none;
@@ -2575,11 +2575,11 @@ body.lb-dialog-open { overflow: hidden; }
   .map-actions { left: 10px; right: 10px; transform: none; justify-content: flex-start; }
   .map-actions button { min-width: 54px; min-height: 54px; }
   .map-zoom { right: 10px; top: 10px; }
-  .outline-panel {
+  .map-outline-panel {
     left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 62dvh;
     border-radius: 20px 20px 0 0; border-bottom: 0;
   }
-  .outline-add { opacity: 1; }
+  .mm-outline-add { opacity: 1; }
   #map-title { max-width: 52vw; }
   .map-hint { display: none; }
 }
