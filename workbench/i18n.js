@@ -467,17 +467,20 @@ const I18N = (() => {
     document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
     document.querySelectorAll("[data-i18n-title]").forEach((el) => { el.title = t(el.dataset.i18nTitle); });
     document.querySelectorAll("[data-i18n-content]").forEach((el) => { el.setAttribute("content", t(el.dataset.i18nContent)); });
-    const toggle = document.querySelector("#lang-toggle");
-    if (toggle) toggle.textContent = lang === "en" ? "中文" : "EN";
+    document.querySelectorAll("#lang-toggle [data-lang]").forEach((btn) => {
+      const active = btn.dataset.lang === lang;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
   }
   function bind() {
-    const toggle = document.querySelector("#lang-toggle");
-    if (toggle) toggle.addEventListener("click", () => {
-      lang = lang === "en" ? "zh" : "en";
+    document.querySelectorAll("#lang-toggle [data-lang]").forEach((btn) => btn.addEventListener("click", () => {
+      if (btn.dataset.lang === lang) return;
+      lang = btn.dataset.lang;
       try { localStorage.setItem("livebook-lang", lang); } catch (_) { /* 忽略 */ }
       apply();
       document.dispatchEvent(new CustomEvent("livebook-lang", { detail: lang }));
-    });
+    }));
     apply();
   }
   if (typeof document !== "undefined") {
