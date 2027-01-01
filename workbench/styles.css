@@ -1732,3 +1732,62 @@ body:has(#lab-editor:not([hidden])) .footer { display: none; }
   .history-panel { z-index: 31; }
   #map-editor .reader-toolbar { position: relative; z-index: 20; background: var(--bg); }
 }
+
+/* ============================================================
+   截图中低问题 + 视觉统一：行式卡片、编辑器对齐、数据页卡片化
+   ============================================================ */
+/* 导图/实验桌面列表：单列行式卡片，内容与操作左右排布，不再 1/3 宽大空卡 */
+#mindmaps, #labs { max-width: 880px; }
+.map-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.map-card { display: flex; align-items: center; gap: 18px; padding: 18px 20px; }
+.map-card-main { flex: 1; min-width: 0; }
+.map-card-actions { margin-top: 0; flex: none; }
+.map-card-actions button { min-height: 38px; padding: 0 16px; border-radius: 11px; }
+@media (max-width: 820px) {
+  .map-card { display: block; padding: 16px; }
+  .map-card-actions { margin-top: 14px; }
+}
+/* 空状态与列表同宽，不再窄卡孤悬 */
+#map-empty, #lab-empty, #lab-no-match, #lab-error, #book-no-match {
+  max-width: none; margin-top: 16px;
+}
+/* 导图快捷键说明与浮动条标注重复，只留浮动条 */
+.map-hint { display: none; }
+/* 实验编辑：代码区高度钳制，右侧栏等高对齐，快捷键标注对比度 */
+.lab-code-wrap { height: clamp(380px, 58dvh, 620px); min-height: 0; }
+.lab-layout { align-items: stretch; }
+.lab-side { display: flex; flex-direction: column; min-height: 0; }
+.lab-output { flex: 1; min-height: 180px; max-height: none; }
+.lab-run-btn kbd {
+  opacity: 1; padding: 1px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--primary-ink) 22%, transparent);
+  color: var(--primary-ink); font-weight: 600;
+}
+#lab-new-lang { background: var(--surface); border-radius: 12px; min-height: 42px; }
+/* 数据页：加宽、备份区卡片化、说明可读、按钮统一尺寸 */
+#data { max-width: 1120px; }
+#data .stats { font-size: 14.5px; color: color-mix(in srgb, var(--text) 72%, var(--muted)); }
+.data-actions {
+  padding: 20px; margin-bottom: 16px;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+}
+.data-actions h2 { margin-top: 0; }
+.data-actions .muted { font-size: 14px; line-height: 1.7; }
+.data-actions .sel-row .primary-btn, .data-actions .sel-row .ghost-btn {
+  min-width: 180px; min-height: 46px; border-radius: 13px; font-size: 14.5px; margin-left: 0;
+}
+@media (max-width: 820px) {
+  .data-actions { padding: 16px; }
+  .data-actions .sel-row .primary-btn, .data-actions .sel-row .ghost-btn { min-width: 0; }
+}
+/* 全站视觉统一：圆角/按钮/输入/焦点/点按反馈一套语言 */
+.primary-btn, .ghost-btn { border-radius: 12px; min-height: 40px; }
+.mini { border-radius: 10px; min-height: 34px; }
+.shelf-tools input, .shelf-tools select, .anno-tools input, .anno-tools select,
+.readmode-label select { border-radius: 11px; }
+button { -webkit-tap-highlight-color: transparent; }
+button:active:not(:disabled) { transform: scale(.98); }
+.map-card, .doc-row, .annotation, .data-overview { border-radius: 16px; }
+.empty { line-height: 1.7; }
+#map-status, #lab-status, #note-status { font-size: 12.5px; }
+.reader-bar { backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3); }

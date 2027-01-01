@@ -363,6 +363,8 @@ if (typeof document !== "undefined") (() => {
     $("#lab-empty").hidden = labs.length > 0;
     const labSearchEl = $("#lab-search");
     if (labSearchEl) labSearchEl.disabled = labs.length === 0;
+    const labTools = document.querySelector("#labs .shelf-tools");
+    if (labTools) labTools.hidden = labs.length === 0;
     $("#lab-no-match").hidden = !(labs.length && !visible.length);
     $("#lab-grid").innerHTML = visible.map((l) => {
       const info = C.langInfo(l.lang);
