@@ -213,7 +213,7 @@ const I18N = (() => {
       unknownLang: "未知语言（{a}）",
       labUnknownLangRun: "这个实验的语言不认识（{a}），不能运行。可以删除它，或从备份恢复。",
       copyDone: "已复制", copyFailedBtn: "复制失败",
-      deletedToast: "🗑️ 已删除「{a}」", codeLines: "{a} 行代码",
+      deletedToast: "🗑️ 已删除「{a}」", codeLines: "{a} 行代码", editTitleHint: "点击标题可重命名",
     },
     en: {
       brandSub: "Workbench", navDocs: "Docs", navLibrary: "Library", navMindmap: "Mindmaps",
@@ -421,7 +421,7 @@ const I18N = (() => {
       unknownLang: "Unknown language ({a})",
       labUnknownLangRun: "This lab's language is not recognized ({a}), so it cannot run. Delete it or restore from a backup.",
       copyDone: "Copied", copyFailedBtn: "Copy failed",
-      deletedToast: "🗑️ Deleted “{a}”", codeLines: "{a} lines of code",
+      deletedToast: "🗑️ Deleted “{a}”", codeLines: "{a} lines of code", editTitleHint: "Click the title to rename",
     },
   };
   let lang = "zh";

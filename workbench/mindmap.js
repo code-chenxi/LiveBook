@@ -409,7 +409,7 @@ if (typeof document !== "undefined") (() => {
       const root = n === cur.root;
       const tier = root ? " root" : p.depth === 1 ? " stage" : " sub";
       const nodeStyle = root
-        ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;background:${branch};border-color:${branch}`
+        ? `left:${p.x}px;top:${p.y}px;width:${p.w}px;background:var(--primary);color:var(--primary-ink);border-color:var(--primary)`
         : `left:${p.x}px;top:${p.y}px;width:${p.w}px;--branch:${branch}`;
       nodes += `<div class="mm-node${tier}${n.id === selected ? " selected" : ""}" data-id="${n.id}"
         tabindex="0" role="treeitem" aria-selected="${n.id === selected}" aria-label="${esc(n.text)}"
@@ -703,6 +703,7 @@ if (typeof document !== "undefined") (() => {
     const input = $("#map-import-input");
     $("#map-import").addEventListener("click", () => input.click());
     input.addEventListener("change", () => { if (input.files[0]) importMap(input.files[0]); input.value = ""; });
+    $("#map-title").addEventListener("click", () => $("#map-rename").click());
     $("#map-rename").addEventListener("click", async () => {
       if (!cur) return;
       const title = await askPrompt(t("mapNamePrompt"), cur.title);
