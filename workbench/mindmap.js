@@ -59,10 +59,13 @@ const MindmapCore = (() => {
   }
 
   const NODE_H = 38, SLOT = 54, COL = 236;
-  const nodeWidth = (text) => {
-    let w = 36;
-    for (const ch of String(text)) w += ch.charCodeAt(0) > 255 ? 15 : 8.5;
-    return Math.max(92, Math.min(220, w));
+  /* 节点宽度按字号/内边距算：根节点 15.5px 字 + 左右 20px 内边距，
+     普通节点 13px 字 + 左右 14px；再留余量，长标题才截断省略。
+     此前统一按普通节点算，「中心主题」被截成「中心…」。 */
+  const nodeWidth = (text, isRoot) => {
+    let w = isRoot ? 52 : 40;
+    for (const ch of String(text)) w += ch.charCodeAt(0) > 255 ? (isRoot ? 17 : 15) : (isRoot ? 9.5 : 8.5);
+    return Math.max(isRoot ? 124 : 96, Math.min(240, Math.ceil(w)));
   };
   /* 左到右树形布局：返回 Map id -> {x,y,w,h,depth}，折叠子树不占位 */
   function layout(root) {
@@ -74,7 +77,7 @@ const MindmapCore = (() => {
     }
     function place(n, depth, top) {
       const h = height(n);
-      pos.set(n.id, { x: depth * COL, y: top + h / 2 - NODE_H / 2, w: nodeWidth(n.text), h: NODE_H, depth });
+      pos.set(n.id, { x: depth * COL, y: top + h / 2 - NODE_H / 2, w: nodeWidth(n.text, depth === 0), h: NODE_H, depth });
       let y = top;
       for (const c of visible(n)) { place(c, depth + 1, y); y += height(c); }
     }
@@ -140,14 +143,14 @@ const MindmapCore = (() => {
     return {
       k,
       x: Math.max(24, (stageW - w * k) / 2),
-      y: Math.max(24, (stageH - h * k) / 2),
+      y: Math.max(24, (stageH - h * k) * 0.42), /* 小图光学居中偏上，不沉到中下 */
     };
   }
   /* 自动保存快照：捕获目标导图深拷贝，切导图后定时器仍存回原导图 */
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
