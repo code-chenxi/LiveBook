@@ -393,8 +393,23 @@ function syncMobileTitle() {
   const el = $("#mobile-title");
   if (el) el.textContent = t(mobileTitleKey);
 }
+/* 切页清搜索：离开某页就清掉它的搜索词，不带到下一页手动删；
+   文档搜索输入会把 hash 切到 #/docs（home），那一步不清 */
+function clearStaleSearch(kind) {
+  const clear = (sel, dispatch) => {
+    const el = $(sel);
+    if (el && el.value) { el.value = ""; if (dispatch) el.dispatchEvent(new Event("input", { bubbles: true })); }
+  };
+  if (kind !== "home" && kind !== "doc") {
+    if ($("#search")?.value) { $("#search").value = ""; query = ""; renderList(); }
+  }
+  if (kind !== "library") clear("#shelf-search", true);
+  if (kind !== "labs") clear("#lab-search", true);
+  if (kind !== "book") { clear("#book-search-input", false); clear("#anno-search", true); }
+}
 async function route() {
   const seq = ++routeSeq;
+  clearStaleSearch(DocCore.routeKind(location.hash));
   mobileTitleKey = { library: "navLibrary", book: "navLibrary",
     mindmaps: "navMindmap", mindmap: "navMindmap",
     labs: "navLab", lab: "navLab", data: "navData",
