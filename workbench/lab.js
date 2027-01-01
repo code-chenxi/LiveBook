@@ -302,7 +302,7 @@ const LabCore = (() => {
   }
   /* 代码框高度按内容：行高 13.5*1.65≈22.3 + 上下内边距，下限保编辑区、上限保首屏 */
   const editorHeight = (lineCount) =>
-    Math.max(260, Math.min(760, Math.ceil(Math.max(1, lineCount || 1) * 22.3) + 30));
+    Math.max(190, Math.min(760, Math.ceil(Math.max(1, lineCount || 1) * 22.3) + 30));
 
   /* 列表代码预览摘要：跳过空行取前几行有内容代码 + 总行数，卡片一眼看清写了什么 */
   function codePreview(code, maxLines) {
