@@ -391,7 +391,8 @@ $("#search").addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey &&
+  if (e.key === "/" && !document.body.classList.contains("detail-open") &&
+      !e.ctrlKey && !e.metaKey && !e.altKey &&
       !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) &&
       !document.activeElement.isContentEditable) {
     e.preventDefault();

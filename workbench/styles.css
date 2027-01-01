@@ -1117,3 +1117,8 @@ body.detail-open { overflow: hidden; }
   .detail-delete { margin-left: 0; }
   .book-grid.is-empty { grid-template-columns: minmax(140px, 176px); }
 }
+
+/* 书不存在时阅读区提示，不只剩骨架 */
+.reader-missing {
+  margin: auto; padding: 40px 20px; text-align: center; color: var(--muted); font-size: 15px;
+}
