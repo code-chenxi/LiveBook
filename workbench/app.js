@@ -188,7 +188,7 @@ document.addEventListener("click", async (e) => {
     await navigator.clipboard.writeText(code.textContent);
     btn.textContent = t("copyDone");
   } catch (_) {
-    btn.textContent = t("copyFailed", "");
+    btn.textContent = t("copyFailedBtn");
   }
   setTimeout(() => { btn.textContent = t("copy"); }, 1600);
 });

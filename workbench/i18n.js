@@ -197,7 +197,7 @@ const I18N = (() => {
       labNoMatch: "没有匹配的实验，换个关键词试试。",
       unknownLang: "未知语言（{a}）",
       labUnknownLangRun: "这个实验的语言不认识（{a}），不能运行。可以删除它，或从备份恢复。",
-      copyDone: "已复制",
+      copyDone: "已复制", copyFailedBtn: "复制失败",
     },
     en: {
       brandSub: "Workbench", navDocs: "Docs", navLibrary: "Library", navMindmap: "Mindmaps",
@@ -389,7 +389,7 @@ const I18N = (() => {
       labNoMatch: "No matching labs. Try another keyword.",
       unknownLang: "Unknown language ({a})",
       labUnknownLangRun: "This lab's language is not recognized ({a}), so it cannot run. Delete it or restore from a backup.",
-      copyDone: "Copied",
+      copyDone: "Copied", copyFailedBtn: "Copy failed",
     },
   };
   let lang = "zh";
