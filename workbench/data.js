@@ -207,7 +207,7 @@ const DataCore = (() => {
   /* 小用量也要看得见：填充给最小可见宽，文案如实标不到 1% 不夸大 */
   function storageFill(pct) {
     if (pct == null) return null;
-    return { width: pct <= 0 ? 0 : Math.max(3, pct), tiny: pct > 0 && pct < 1,
+    return { width: Math.max(3, pct), /* 0% 也给最小可见端点 */ tiny: pct > 0 && pct < 1,
       label: pct >= 1 ? Math.round(pct) + "%" : null };
   }
   function estimateBackupBytes(manifestBytes, fileSizes, labSizes) {
