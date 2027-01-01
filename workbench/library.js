@@ -537,6 +537,12 @@ const LibraryCore = (() => {
     return Math.round((elapsedMs / doneThisRun) * remaining / 1000);
   }
   const isLargeOcrBook = (total) => (Number(total) || 0) >= 200;
+  /* 无封面书的字封面配色：书名哈希取暖色相，同书恒定、不随机 */
+  function coverHue(title) {
+    let h = 0;
+    for (const ch of String(title || "")) h = (h * 31 + ch.codePointAt(0)) % 360;
+    return [18, 36, 96, 152, 196, 222, 262, 330][h % 8];
+  }
   /* 展示状态归一：关页面后残留的 running/pending 是已中断；
      备份恢复会清 OCR 缓存，done 但缓存对不上时降为未完成可补做 */
   function ocrDisplayState(ocr, cachedCount, total, active) {
@@ -766,7 +772,7 @@ const LibraryCore = (() => {
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -1414,9 +1420,13 @@ const LB = typeof document !== "undefined" ? (() => {
     const shelfSearchEl = $("#shelf-search"), shelfSortEl = $("#shelf-sort");
     if (shelfSearchEl) shelfSearchEl.disabled = all.length === 0;
     if (shelfSortEl) shelfSortEl.disabled = all.length === 0;
-    /* 空书架不留禁用控件像坏了：整行工具先藏起来，有书再出现 */
-    const shelfTools = document.querySelector("#library .shelf-tools");
-    if (shelfTools) shelfTools.hidden = all.length === 0;
+    /* 空书架只留标题与导入入口，搜索/排序有书再出现 */
+    const searchWrap = document.querySelector("#library .shelf-search-wrap");
+    if (searchWrap) searchWrap.hidden = all.length === 0;
+    const subbar = document.querySelector("#library .shelf-subbar");
+    if (subbar) subbar.hidden = all.length === 0;
+    const countEl = $("#shelf-count");
+    if (countEl) countEl.textContent = all.length ? t("shelfCount", all.length) : "";
     const readModeEl = $("#shelf-readmode");
     if (readModeEl) readModeEl.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
     const noMatch = $("#book-no-match");
@@ -1431,13 +1441,10 @@ const LB = typeof document !== "undefined" ? (() => {
         <button type="button" class="book-open" data-open-book="${b.id}"
           aria-haspopup="dialog" aria-label="${esc(t("viewBookDetail", title))}">
           <span class="book-cover">
-            ${b.cover ? `<img alt="" src="${b.cover}">` : `<span class="book-cover-fallback">${esc(title.slice(0, 1))}</span>`}
+            ${b.cover ? `<img alt="" src="${b.cover}">` : `<span class="book-cover-fallback" style="--cover-hue:${C.coverHue(title)}"><span class="fallback-title">${esc(title)}</span>${b.publisher ? `<span class="fallback-publisher">${esc(b.publisher)}</span>` : ""}</span>`}
           </span>
           <span class="book-title" title="${esc(title)}">${esc(title)}</span>
-          <span class="book-progress" role="img"
-            aria-label="${esc(p.started ? t("readPct", p.pct) : t("unread"))}">
-            <span style="width:${p.started ? p.pct : 0}%"></span>
-          </span>
+          <span class="book-meta-line">${p.started ? esc(t("shelfReadPct", p.pct)) : esc(t("unread"))}${b.pages ? " · " + esc(t("shelfPages", b.pages)) : ""}</span>
         </button>
         ${ocrRowHtml(b, ocrCounts.get(b.id) || 0)}
       </article>`;
@@ -2953,6 +2960,8 @@ const LB = typeof document !== "undefined" ? (() => {
     input.addEventListener("change", () => { importFiles(input.files); input.value = ""; });
     const importBtn = $("#import-btn");
     if (importBtn) importBtn.addEventListener("click", () => input.click());
+    const emptyImportBtn = $("#empty-import-btn");
+    if (emptyImportBtn) emptyImportBtn.addEventListener("click", () => input.click());
     const importClose = $("#import-progress-close");
     if (importClose) importClose.addEventListener("click", () => hideImportProgress(0));
     const ocrPanelClose = () => { ocrPanelDismissed = true; renderOcrPanel(); };
