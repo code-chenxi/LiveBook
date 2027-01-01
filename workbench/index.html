@@ -86,6 +86,23 @@
       </select>
     </span>
   </section>
+  <section class="import-bar-wrap">
+    <button type="button" id="import-btn" class="import-bar">
+      <span aria-hidden="true">📥</span><span data-i18n="importPdf">导入 PDF</span>
+      <span class="import-bar-hint" data-i18n="importHint">点击选择，或把文件拖进来</span>
+    </button>
+    <div id="import-progress" class="import-progress" hidden aria-live="polite">
+      <div class="import-progress-head">
+        <span id="import-progress-name" class="import-progress-name"></span>
+        <span id="import-progress-meta" class="import-progress-meta"></span>
+        <button type="button" id="import-progress-close" class="import-progress-close"
+          aria-label="关闭" data-i18n-aria="close" hidden>×</button>
+      </div>
+      <div class="import-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+        aria-valuenow="0" id="import-progress-bar-wrap"><span id="import-progress-fill"></span></div>
+      <p id="import-progress-stage" class="import-progress-stage"></p>
+    </div>
+  </section>
   <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的。导入第一本 PDF，进度、批注和笔记都会存在这里。</p>
   <p id="book-no-match" class="empty" hidden data-i18n="bookNoMatch">没有匹配的书，换个关键词试试。</p>
@@ -140,6 +157,7 @@
       <div id="page-wrap" class="page-wrap">
         <canvas id="pdf-canvas"></canvas>
         <div id="hl-layer" class="hl-layer"></div>
+        <div class="sel-layer"></div>
         <div id="text-layer" class="textLayer"></div>
       </div>
       <p id="scan-hint" class="scan-hint" hidden><span data-i18n="scanHint">扫描版无文字层，不能划线；在笔记面板点「提取文字」走 OCR。</span><button type="button" class="scan-hint-close" data-dismiss-scan aria-label="关闭提示" data-i18n-aria="dismissHint">×</button></p>

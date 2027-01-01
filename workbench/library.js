@@ -238,6 +238,8 @@ const LibraryCore = (() => {
      放大后单指=平移查看，未放大单页横滑=翻页，其余不抢 */
   function decideGesture(g) {
     if ((g.pointers || 1) >= 2) return "pinch";
+    if (g.handleDrag) return "handle";
+    if (g.selecting) return "select";
     if (g.longPress) return "select";
     if (g.readMode === "scroll") return "scroll";
     if (g.zoomed) return "pan";
@@ -530,13 +532,177 @@ const LibraryCore = (() => {
     return spans.filter((sp) => sp.end > at && sp.start < at + q.length)
       .map((sp) => ({ x: sp.word.x, y: sp.word.y, w: sp.word.w, h: sp.word.h }));
   }
+
+  /* ---------- 滑词选择（纯逻辑） ----------
+     选词单位统一为相对页分数的词/字框：中文逐字、英文逐词、标点单独成框。
+     文字层与 OCR 词框都先拆成这种单位，滑动时吸附到最近的单位，
+     不再依赖浏览器原生选区（iOS 长按会把整页选上）。 */
+  function splitTextUnits(text) {
+    const s = String(text || "");
+    const units = [];
+    const re = /[A-Za-z0-9]+(?:['’.-][A-Za-z0-9]+)*|[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]|\S/g;
+    let m;
+    while ((m = re.exec(s))) units.push({ text: m[0], start: m.index, end: m.index + m[0].length });
+    return units;
+  }
+  /* 词框按行排序：纵向重叠过半算同一行，行内按 x 排，赋 line/index */
+  function orderWords(words) {
+    const list = (words || []).filter((w) => w && w.w > 0 && w.h > 0 && String(w.t || "").trim())
+      .map((w) => ({ ...w }))
+      .sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2) || a.x - b.x);
+    const lines = [];
+    for (const w of list) {
+      const cy = w.y + w.h / 2;
+      let line = null, best = Infinity;
+      for (const l of lines) {
+        const overlap = Math.min(l.y2, w.y + w.h) - Math.max(l.y1, w.y);
+        const dist = Math.abs(l.cy - cy);
+        if ((overlap > Math.min(w.h, l.y2 - l.y1) * 0.45 || dist < Math.max(w.h, l.y2 - l.y1) * 0.6) && dist < best) {
+          line = l; best = dist;
+        }
+      }
+      if (!line) { line = { y1: w.y, y2: w.y + w.h, cy, items: [] }; lines.push(line); }
+      line.items.push(w);
+      line.y1 = Math.min(line.y1, w.y); line.y2 = Math.max(line.y2, w.y + w.h);
+      line.cy = (line.y1 + line.y2) / 2;
+    }
+    lines.sort((a, b) => a.cy - b.cy);
+    const out = [];
+    lines.forEach((l, li) => {
+      l.items.sort((a, b) => a.x - b.x);
+      for (const w of l.items) { w.line = li; w.index = out.length; out.push(w); }
+    });
+    return out;
+  }
+  /* 点吸附到词：先取包含点的最小框，否则取容差内最近的框，太远返回 -1
+     （滑动到页边空白时保持原选区，不乱跳） */
+  function hitWordIndex(words, fx, fy, tol) {
+    if (!words || !words.length) return -1;
+    let containing = -1, containingArea = Infinity;
+    let nearest = -1, nearestDist = Infinity;
+    words.forEach((w, i) => {
+      if (fx >= w.x && fx <= w.x + w.w && fy >= w.y && fy <= w.y + w.h) {
+        const area = w.w * w.h;
+        if (area < containingArea) { containing = i; containingArea = area; }
+      }
+      const dx = fx < w.x ? w.x - fx : fx > w.x + w.w ? fx - (w.x + w.w) : 0;
+      const dy = fy < w.y ? w.y - fy : fy > w.y + w.h ? fy - (w.y + w.h) : 0;
+      const dist = Math.hypot(dx, dy * 1.3); /* 纵向距离权重高，避免串行 */
+      if (dist < nearestDist) { nearestDist = dist; nearest = i; }
+    });
+    if (containing >= 0) return containing;
+    return nearestDist <= (tol == null ? 0.04 : tol) ? nearest : -1;
+  }
+  const clampIndex = (words, i) => Math.max(0, Math.min((words || []).length - 1, i | 0));
+  /* anchor/focus（可跨页）归一化为 start<=end */
+  function normalizeSelection(anchor, focus) {
+    if (!anchor || !focus) return null;
+    const cmp = (anchor.page - focus.page) || (anchor.index - focus.index);
+    return cmp <= 0 ? { start: { ...anchor }, end: { ...focus } }
+      : { start: { ...focus }, end: { ...anchor } };
+  }
+  function selectionUnits(words, start, end) {
+    if (!words || !words.length) return [];
+    const a = clampIndex(words, Math.min(start, end));
+    const b = clampIndex(words, Math.max(start, end));
+    return words.slice(a, b + 1);
+  }
+  /* 引文拼装：换行保留，英文词间补空格，中文逐字直接连 */
+  function joinUnits(units) {
+    let out = "", prev = null;
+    for (const u of units || []) {
+      const text = String(u.t || "");
+      if (!text) continue;
+      if (prev) {
+        if (u.line != null && prev.line != null && u.line !== prev.line) out += "\n";
+        else if (/[A-Za-z0-9]$/.test(prev.t) && /^[A-Za-z0-9]/.test(text)) out += " ";
+        else if (/[,.;:!?]$/.test(prev.t) && /^[A-Za-z0-9]/.test(text)) out += " ";
+      }
+      out += text;
+      prev = u;
+    }
+    return out.trim();
+  }
+  const selectionQuote = (words, start, end) => joinUnits(selectionUnits(words, start, end));
+  /* 选区高亮矩形：同行相邻单位并成一条，栏间大间隙断开不糊成一片 */
+  function selectionRects(words, start, end) {
+    const units = selectionUnits(words, start, end);
+    const rects = [];
+    let curRect = null, prev = null;
+    for (const u of units) {
+      const gap = prev ? u.x - (prev.x + prev.w) : 0;
+      if (!curRect || (prev && u.line !== prev.line) || gap > 0.035) {
+        curRect = { x: u.x, y: u.y, w: u.w, h: u.h };
+        rects.push(curRect);
+      } else {
+        const x2 = Math.max(curRect.x + curRect.w, u.x + u.w);
+        const y2 = Math.max(curRect.y + curRect.h, u.y + u.h);
+        curRect.x = Math.min(curRect.x, u.x); curRect.y = Math.min(curRect.y, u.y);
+        curRect.w = x2 - curRect.x; curRect.h = y2 - curRect.y;
+      }
+      prev = u;
+    }
+    return rects;
+  }
+  /* 手柄微调：拖到哪吸附到哪个词，起点不越过终点、终点不越过起点 */
+  function adjustHandle(words, sel, handle, fx, fy) {
+    if (!sel) return null;
+    const hit = hitWordIndex(words, fx, fy);
+    if (hit < 0) return { start: sel.start, end: sel.end };
+    if (handle === "start") return { start: Math.min(hit, sel.end), end: sel.end };
+    return { start: sel.start, end: Math.max(hit, sel.start) };
+  }
+  /* 长按进滑词（触摸/笔：按住不动），鼠标拖动直接进滑词 */
+  function shouldActivateSlideSelect(g) {
+    if (!g || g.hasWords === false) return false;
+    if (g.pointerType === "mouse" || g.pointerType === "pen") return (g.moved || 0) >= 4;
+    return (g.dt || 0) >= 380 && (g.moved || 0) <= 12;
+  }
+  /* 批注条放置：优先放选区上方，放不下放下方，横向钳在视口内不遮选区 */
+  function placeSelectionTools(box, viewport, size) {
+    const gap = 10, margin = 8;
+    const w = Math.min(size.w || 320, Math.max(0, viewport.w - margin * 2));
+    const h = size.h || 48;
+    const left = Math.max(margin, Math.min(viewport.w - w - margin,
+      (box.left + box.right) / 2 - w / 2));
+    if (box.top - gap - h >= margin)
+      return { left, top: box.top - gap - h, placement: "above" };
+    if (box.bottom + gap + h <= viewport.h - margin)
+      return { left, top: box.bottom + gap, placement: "below" };
+    /* 选区占满屏：贴视口底部，保证按钮够得着 */
+    return { left, top: Math.max(margin, viewport.h - h - margin), placement: "overlay" };
+  }
+  /* ---------- 导入进度（纯逻辑） ----------
+     每本按 读取→解析→整理→存入 四阶段推进，多本按大小加权，
+     几百 MB 的文件也有真实百分比，不无声卡住。 */
+  const IMPORT_STAGES = { reading: [0, 0.35], parsing: [0.35, 0.7],
+    cover: [0.7, 0.85], saving: [0.85, 1], done: [1, 1] };
+  function importStageFraction(stage, frac) {
+    const range = IMPORT_STAGES[stage] || [0, 0];
+    const f = Math.max(0, Math.min(1, Number(frac) || 0));
+    return range[0] + (range[1] - range[0]) * f;
+  }
+  function importProgress(files, index, stage, frac) {
+    const sizes = (files || []).map((f) => Math.max(0, (f && f.size) || 0));
+    const weights = sizes.map((n) => n + 262144); /* 小文件也占一点权重 */
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    const i = Math.max(0, Math.min(sizes.length - 1, index | 0));
+    const doneWeight = weights.slice(0, i).reduce((a, b) => a + b, 0);
+    const current = (weights[i] || 0) * importStageFraction(stage, frac);
+    let percent = Math.round(((doneWeight + current) / totalWeight) * 100);
+    if (!(stage === "done" && i >= sizes.length - 1)) percent = Math.min(99, percent);
+    return { percent: Math.max(0, Math.min(100, percent)), stage: stage || "reading",
+      index: i, totalFiles: sizes.length, fileSize: sizes[i] || 0,
+      totalSize: sizes.reduce((a, b) => a + b, 0) };
+  }
+  const isLargeImport = (size) => (Number(size) || 0) >= 100 * 1024 * 1024;
   const COLORS = {
     yellow: { label: "黄", css: "rgba(255,213,79,.45)", rgb: [1, 0.84, 0.31] },
     green: { label: "绿", css: "rgba(129,199,132,.45)", rgb: [0.51, 0.78, 0.52] },
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, searchPages, matchWordRects, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -669,7 +835,52 @@ const LB = typeof document !== "undefined" ? (() => {
     }
     return C.extractBookMeta(lines.join("\n"));
   }
+  /* 导入进度面板：文件名/大小/阶段/百分比，大文件不无声卡住 */
+  let importing = false, importHideTimer = null;
+  function setImportProgress(state) {
+    const panel = $("#import-progress");
+    if (!panel) return;
+    clearTimeout(importHideTimer);
+    panel.hidden = false;
+    panel.classList.toggle("is-error", !!state.error);
+    panel.classList.toggle("is-done", !!state.done);
+    $("#import-progress-name").textContent = state.name || "";
+    $("#import-progress-meta").textContent = state.meta || "";
+    $("#import-progress-stage").textContent = state.stageText || "";
+    $("#import-progress-fill").style.width = (state.percent || 0) + "%";
+    $("#import-progress-bar-wrap").setAttribute("aria-valuenow", state.percent || 0);
+    $("#import-progress-close").hidden = !(state.error || state.done);
+    const btn = $("#import-btn");
+    if (btn) btn.disabled = importing;
+  }
+  function hideImportProgress(delay) {
+    clearTimeout(importHideTimer);
+    importHideTimer = setTimeout(() => {
+      const panel = $("#import-progress");
+      if (panel) panel.hidden = true;
+    }, delay || 0);
+  }
+  const nextFrame = () => new Promise((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+  /* 分块读取并报真实字节进度；不支持 stream 时退回 arrayBuffer */
+  async function readFileWithProgress(file, onProgress) {
+    if (!file.stream) { const buf = await file.arrayBuffer(); onProgress(1); return buf; }
+    const reader = file.stream().getReader();
+    const chunks = [];
+    let loaded = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      onProgress(file.size ? loaded / file.size : 1);
+    }
+    const buf = new Uint8Array(loaded);
+    let at = 0;
+    for (const chunk of chunks) { buf.set(chunk, at); at += chunk.byteLength; }
+    return buf.buffer;
+  }
   async function importFiles(files) {
+    if (importing) return;
     const list = [...files].filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
     if (!list.length) { alert(t("choosePdf")); return; }
     /* 导入前配额预估：明显装不下先问，不等写一半才失败 */
@@ -679,42 +890,96 @@ const LB = typeof document !== "undefined" ? (() => {
       const check = C.quotaCheck(est.usage, est.quota, total);
       if (!check.ok && !confirm(t("quotaWarnImport", fmtSize(total), fmtSize(check.free)))) return;
     } catch (_) { /* 估算不可用就照常导入，失败时再报 */ }
+    importing = true;
+    const totalSize = list.reduce((n, f) => n + f.size, 0);
+    const largeHint = C.isLargeImport(totalSize) ? " " + t("importLargeHint") : "";
+    const report = (index, stage, frac, stageText) => {
+      const prog = C.importProgress(list, index, stage, frac);
+      setImportProgress({ name: list[index] ? list[index].name : "",
+        meta: t("importProgressMeta", index + 1, list.length, fmtSize(prog.fileSize)) +
+          " · " + prog.percent + "%",
+        percent: prog.percent, stageText: stageText + largeHint });
+    };
+    report(0, "reading", 0, t("importStageReading", 0));
+    await nextFrame(); /* 先让进度面板画出来，再开始重活 */
     let lib;
-    try { lib = await pdfjs(); } catch (e) { alert(t("importPdfFailed", e.message)); return; }
+    try { lib = await pdfjs(); } catch (e) {
+      importing = false;
+      setImportProgress({ name: list[0].name, meta: fmtSize(totalSize), percent: 0,
+        error: true, stageText: t("importStageFailed") + "：" + e.message });
+      alert(t("importPdfFailed", e.message));
+      return;
+    }
     const failed = [];
-    for (const file of list) {
+    for (let index = 0; index < list.length; index++) {
+      const file = list[index];
       try {
-      const buf = await file.arrayBuffer();
-      const doc = await lib.getDocument({ data: buf.slice(0) }).promise;
-      let metaTitle = "", metaInfo = null;
-      try { const meta = await doc.getMetadata(); metaInfo = meta.info || null; metaTitle = (metaInfo && metaInfo.Title) || ""; } catch (_) { /* 无元数据 */ }
-      let cover = "";
-      try {
-        const page = await doc.getPage(1);
-        const vp = page.getViewport({ scale: 0.6 });
-        const c = document.createElement("canvas");
-        c.width = vp.width; c.height = vp.height;
-        await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-        cover = c.toDataURL("image/jpeg", 0.78);
-      } catch (_) { /* 封面失败不阻断导入 */ }
-      const extracted = await extractMetaFromDoc(doc, metaInfo)
-        .catch(() => ({ isbn: "", publisher: "" }));
-      const id = uid();
-      try {
-        await put("files", { id, blob: new Blob([buf], { type: "application/pdf" }) });
-        await put("books", { id, title: C.pickTitle(metaTitle, file.name), fileName: file.name,
-          pages: doc.numPages, size: file.size, cover,
-          isbn: extracted.isbn, publisher: extracted.publisher, metaExtractTried: true,
-          addedAt: Date.now(), lastReadAt: 0, progressPage: 1 });
-      } catch (e) {
-        await del("files", id).catch(() => {}); /* 书目没写成不留孤儿文件 */
-        throw e;
-      } finally { await doc.destroy().catch(() => {}); }
+        report(index, "reading", 0, t("importStageReading", 0));
+        let lastReadPct = -1;
+        const buf = await readFileWithProgress(file, (frac) => {
+          const pct = Math.round(frac * 100);
+          if (pct !== lastReadPct) {
+            lastReadPct = pct;
+            report(index, "reading", frac, t("importStageReading", pct));
+          }
+        });
+        report(index, "parsing", 0, t("importStageParsing"));
+        await nextFrame();
+        const task = lib.getDocument({ data: buf.slice(0) });
+        if (task.onProgress) task.onProgress = ({ loaded, total }) => {
+          if (total) report(index, "parsing", loaded / total, t("importStageParsing"));
+        };
+        const doc = await task.promise;
+        try {
+          report(index, "cover", 0, t("importStageCover"));
+          await nextFrame();
+          let metaTitle = "", metaInfo = null;
+          try { const meta = await doc.getMetadata(); metaInfo = meta.info || null; metaTitle = (metaInfo && metaInfo.Title) || ""; } catch (_) { /* 无元数据 */ }
+          let cover = "";
+          try {
+            const page = await doc.getPage(1);
+            const vp = page.getViewport({ scale: 0.6 });
+            const c = document.createElement("canvas");
+            c.width = vp.width; c.height = vp.height;
+            await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+            cover = c.toDataURL("image/jpeg", 0.78);
+          } catch (_) { /* 封面失败不阻断导入 */ }
+          const extracted = await extractMetaFromDoc(doc, metaInfo)
+            .catch(() => ({ isbn: "", publisher: "" }));
+          report(index, "saving", 0, t("importStageSaving"));
+          await nextFrame();
+          const id = uid();
+          try {
+            await put("files", { id, blob: new Blob([buf], { type: "application/pdf" }) });
+            report(index, "saving", 0.6, t("importStageSaving"));
+            await put("books", { id, title: C.pickTitle(metaTitle, file.name), fileName: file.name,
+              pages: doc.numPages, size: file.size, cover,
+              isbn: extracted.isbn, publisher: extracted.publisher, metaExtractTried: true,
+              addedAt: Date.now(), lastReadAt: 0, progressPage: 1 });
+          } catch (e) {
+            await del("files", id).catch(() => {}); /* 书目没写成不留孤儿文件 */
+            throw e;
+          }
+          report(index, "saving", 1, t("importStageSaving"));
+        } finally { await doc.destroy().catch(() => {}); }
       } catch (e) {
         failed.push(file.name + "：" + (e && e.name === "QuotaExceededError" ? t("quotaExceeded") : e.message));
       }
     }
-    if (failed.length) alert(t("importPdfFailed", failed.join("\n")));
+    importing = false;
+    if (failed.length) {
+      setImportProgress({ name: failed[0].split("：")[0], meta: fmtSize(totalSize),
+        percent: C.importProgress(list, list.length - 1, "done", 1).percent,
+        error: true, stageText: t("importStageFailed") + "：" + failed.join("；") });
+      alert(t("importPdfFailed", failed.join("\n")));
+    } else {
+      setImportProgress({ name: list[list.length - 1].name,
+        meta: t("importProgressMeta", list.length, list.length, fmtSize(totalSize)) + " · 100%",
+        percent: 100, done: true, stageText: t("importStageDone") });
+      hideImportProgress(2200);
+    }
+    const btn = $("#import-btn");
+    if (btn) btn.disabled = false;
     renderLibrary();
   }
 
@@ -731,14 +996,9 @@ const LB = typeof document !== "undefined" ? (() => {
     if (readModeEl) readModeEl.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
     const noMatch = $("#book-no-match");
     if (noMatch) noMatch.hidden = !(all.length && !books.length);
-    const importCard = `
-      <button type="button" id="import-card" class="import-card">
-        <span class="import-plus" aria-hidden="true">📥</span><span>${t("importPdf")}</span>
-        <span class="import-hint">${t("importHint")}</span>
-      </button>`;
-    /* 书卡保持干净：封面 + 书名 + 进度细条，信息与操作全进阅读卡 */
+    /* 导入入口是网格上方的紧凑横条，网格只放书；书卡只留封面/书名/进度 */
     $("#book-grid").classList.toggle("is-empty", all.length === 0);
-    $("#book-grid").innerHTML = importCard + books.map((b) => {
+    $("#book-grid").innerHTML = books.map((b) => {
       const p = C.progressInfo(b);
       const title = displayTitle(b);
       return `
@@ -756,7 +1016,6 @@ const LB = typeof document !== "undefined" ? (() => {
         </button>
       </article>`;
     }).join("");
-    $("#import-card").addEventListener("click", () => $("#pdf-input").click());
     $("#book-grid").querySelectorAll("[data-open-book]").forEach((btn) =>
       btn.addEventListener("click", () => openBookDetail(btn.dataset.openBook, btn)));
   }
@@ -1148,7 +1407,9 @@ const LB = typeof document !== "undefined" ? (() => {
       readMode: localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single",
       rendered: new Map(), textPages: new Map(), observer: null, keepObserver: null,
       generation: 0, renderTokens: new Map(), renderTasks: new Map(),
-      outlinePages: [], outlineMarked: -2, outlineNodes: null, outlineExpanded: new Set() };
+      outlinePages: [], outlineMarked: -2, outlineNodes: null, outlineExpanded: new Set(),
+      wordCache: new Map() };
+    clearSlideSelection();
     $("#book-title").textContent = displayTitle(book);
     document.title = displayTitle(book) + " · LiveBook";
     $("#page-total").textContent = doc.numPages;
@@ -1289,6 +1550,7 @@ const LB = typeof document !== "undefined" ? (() => {
     return `<div class="page-wrap" data-page="${page}">
       <canvas class="page-canvas"></canvas>
       <div class="hl-layer"></div>
+      <div class="sel-layer"></div>
       <div class="textLayer"></div>
     </div>`;
   }
@@ -1310,6 +1572,8 @@ const LB = typeof document !== "undefined" ? (() => {
     canvas.width = 0; canvas.height = 0; /* 释放画布像素内存 */
     wrap.querySelector(".textLayer").innerHTML = "";
     wrap.querySelector(".hl-layer").innerHTML = "";
+    const selLayer = wrap.querySelector(".sel-layer");
+    if (selLayer) selLayer.innerHTML = "";
     const scale = stageScale();
     wrap.style.width = (wrap.dataset.pw || cur.baseW) * scale + "px";
     wrap.style.height = (wrap.dataset.ph || cur.baseH) * scale + "px";
@@ -1397,6 +1661,7 @@ const LB = typeof document !== "undefined" ? (() => {
     if (stale()) return;
     const textLayer = wrap.querySelector(".textLayer");
     textLayer.innerHTML = "";
+    if (cur.wordCache) cur.wordCache.delete(pageNum);
     textLayer.style.setProperty("--scale-factor", vp.scale);
     const textContent = await page.getTextContent();
     if (stale()) return;
@@ -1418,6 +1683,7 @@ const LB = typeof document !== "undefined" ? (() => {
       } else scheduleOcrAround();
     }
     renderHighlights();
+    renderSlideSelection();
     updatePageUi();
   }
   async function renderPage() {
@@ -1433,7 +1699,9 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   function gotoPage(n) {
     if (!cur) return;
-    cur.page = Math.max(1, Math.min(cur.doc.numPages, n | 0));
+    const target = Math.max(1, Math.min(cur.doc.numPages, n | 0));
+    if (target !== cur.page) clearSlideSelection();
+    cur.page = target;
     updatePageUi();
     saveProgress();
     if (cur.readMode === "scroll") {
@@ -1527,33 +1795,256 @@ const LB = typeof document !== "undefined" ? (() => {
         createdAt: Date.now(), updatedAt: Date.now() });
     }
     cur.annotations = await annotationsOf(cur.book.id);
-    hideSelectionTools();
-    window.getSelection().removeAllRanges();
+    clearSlideSelection();
     renderHighlights();
     renderAnnotationList();
   }
   let pendingSelection = null;
-  function hideSelectionTools() { $("#sel-tools").hidden = true; pendingSelection = null; }
-  function onSelectionEnd() {
-    const sel = window.getSelection();
-    if (!cur || !sel || sel.isCollapsed || !sel.toString().trim()) return;
-    const range = sel.getRangeAt(0);
-    /* 按页收集选区矩形：连续滚动下选字可跨页，单页/跨栏同样走这条路 */
-    const clientRects = range.getClientRects();
-    const segments = [];
+  /* ---------- 滑词选择 ----------
+     不用浏览器原生选区（iOS 长按选整页）：长按进入、滑动逐词吸附，
+     高亮与手柄画在页面上；文字层逐字/逐词拆框，扫描版拆 OCR 词框。
+     批注数据仍是 {quote, rects(相对页分数)}，与旧数据/导出完全兼容。 */
+  let slideSel = null; /* {anchor:{page,index}, focus:{page,index}, dragging} */
+  let suppressClickUntil = 0;
+  let lastSelBox = null;
+  function hideSelectionTools() { $("#sel-tools").hidden = true; }
+  function clearSlideSelection() {
+    slideSel = null;
+    pendingSelection = null;
+    lastSelBox = null;
+    hideSelectionTools();
+    document.querySelectorAll("#pdf-stage .sel-layer").forEach((l) => { l.innerHTML = ""; });
+    const native = window.getSelection && window.getSelection();
+    if (native && !native.isCollapsed) native.removeAllRanges();
+  }
+  /* 一页的选词单位（相对页分数，缩放不变，可缓存） */
+  function buildPageWords(wrap) {
+    if (!wrap || !cur) return [];
+    const page = +wrap.dataset.page;
+    if (cur.wordCache && cur.wordCache.has(page)) return cur.wordCache.get(page);
+    const wrapRect = wrap.getBoundingClientRect();
+    if (!wrapRect.width || !wrapRect.height) return [];
+    const units = [];
+    if (wrap._ocrRecord && wrap._ocrRecord.words && wrap._ocrRecord.words.length) {
+      /* OCR 词框：中文逐字均分框宽，英文整词一框 */
+      for (const w of wrap._ocrRecord.words) {
+        const parts = C.splitTextUnits(w.t);
+        if (!parts.length) continue;
+        const totalChars = Math.max(1, String(w.t).replace(/\s/g, "").length);
+        let used = 0;
+        for (const part of parts) {
+          const share = part.text.length / totalChars;
+          units.push({ t: part.text, x: w.x + w.w * used, y: w.y,
+            w: Math.max(0.001, w.w * share), h: w.h });
+          used += share;
+        }
+      }
+    } else {
+      /* 文字层：逐单位用 Range 取真实矩形，吸附精度到字/词 */
+      const layer = wrap.querySelector(".textLayer");
+      if (layer) layer.querySelectorAll("span").forEach((span) => {
+        for (const node of span.childNodes) {
+          if (node.nodeType !== 3 || !node.textContent.trim()) continue;
+          for (const part of C.splitTextUnits(node.textContent)) {
+            const range = document.createRange();
+            range.setStart(node, part.start);
+            range.setEnd(node, part.end);
+            const rect = range.getClientRects()[0];
+            if (!rect || rect.width < 1 || rect.height < 1) continue;
+            units.push({ t: part.text,
+              x: (rect.left - wrapRect.left) / wrapRect.width,
+              y: (rect.top - wrapRect.top) / wrapRect.height,
+              w: rect.width / wrapRect.width, h: rect.height / wrapRect.height });
+          }
+        }
+      });
+    }
+    const words = C.orderWords(units);
+    if (words.length && cur.wordCache) cur.wordCache.set(page, words);
+    return words;
+  }
+  function wordsOfPage(page) {
+    if (cur && cur.wordCache && cur.wordCache.has(page)) return cur.wordCache.get(page);
+    const wrap = document.querySelector(`#pdf-stage .page-wrap[data-page="${page}"]`);
+    return wrap ? buildPageWords(wrap) : [];
+  }
+  /* 屏幕点 -> 吸附到的词（手指滑出页边一点也钳回最近的词） */
+  function pointToWord(clientX, clientY) {
+    let best = null, bestDist = Infinity;
     document.querySelectorAll("#pdf-stage .page-wrap").forEach((wrap) => {
-      const rects = C.rectsToFractions(clientRects, wrap.getBoundingClientRect());
-      if (rects.length) segments.push({ page: +wrap.dataset.page, rects });
+      const r = wrap.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+      const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+      const dist = Math.hypot(dx, dy);
+      if (dist < bestDist) { bestDist = dist; best = { wrap, rect: r }; }
     });
-    if (!segments.length) return;
-    pendingSelection = { page: segments[0].page, quote: sel.toString().trim(), rects: segments[0].rects, segments };
-    const box = range.getBoundingClientRect();
+    if (!best || bestDist > 64) return null;
+    const words = buildPageWords(best.wrap);
+    if (!words.length) return null;
+    const fx = Math.max(0, Math.min(1, (clientX - best.rect.left) / best.rect.width));
+    const fy = Math.max(0, Math.min(1, (clientY - best.rect.top) / best.rect.height));
+    const index = C.hitWordIndex(words, fx, fy);
+    return index < 0 ? null : { page: +best.wrap.dataset.page, index };
+  }
+  function normalizedSlideSel() {
+    return slideSel ? C.normalizeSelection(slideSel.anchor, slideSel.focus) : null;
+  }
+  function syncPendingSelection() {
+    const norm = normalizedSlideSel();
+    if (!norm) { pendingSelection = null; return null; }
+    const segments = [], quotes = [];
+    for (let page = norm.start.page; page <= norm.end.page; page++) {
+      const words = wordsOfPage(page);
+      if (!words.length) continue;
+      const a = page === norm.start.page ? norm.start.index : 0;
+      const b = page === norm.end.page ? norm.end.index : words.length - 1;
+      const rects = C.selectionRects(words, a, b);
+      if (rects.length) segments.push({ page, rects });
+      const quote = C.selectionQuote(words, a, b);
+      if (quote) quotes.push(quote);
+    }
+    if (!segments.length) { pendingSelection = null; return null; }
+    pendingSelection = { page: segments[0].page, quote: quotes.join("\n"),
+      rects: segments[0].rects, segments };
+    return pendingSelection;
+  }
+  function renderSlideSelection() {
+    document.querySelectorAll("#pdf-stage .sel-layer").forEach((l) => { l.innerHTML = ""; });
+    const norm = normalizedSlideSel();
+    if (!norm || !cur) return;
+    for (let page = norm.start.page; page <= norm.end.page; page++) {
+      const wrap = document.querySelector(`#pdf-stage .page-wrap[data-page="${page}"]`);
+      if (!wrap) continue;
+      const layer = wrap.querySelector(".sel-layer");
+      if (!layer) continue;
+      const words = wordsOfPage(page);
+      if (!words.length) continue;
+      const a = page === norm.start.page ? norm.start.index : 0;
+      const b = page === norm.end.page ? norm.end.index : words.length - 1;
+      layer.innerHTML = C.selectionRects(words, a, b).map((r) =>
+        `<div class="sel-rect" style="left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%"></div>`).join("");
+      const addHandle = (kind, word, atRight) => {
+        if (!word) return;
+        const handle = document.createElement("div");
+        handle.className = "sel-handle sel-handle-" + kind;
+        handle.dataset.selHandle = kind;
+        handle.setAttribute("role", "slider");
+        handle.setAttribute("aria-label", t(kind === "start" ? "selHandleStart" : "selHandleEnd"));
+        handle.style.left = ((atRight ? word.x + word.w : word.x) * 100) + "%";
+        handle.style.top = ((kind === "start" ? word.y : word.y + word.h) * 100) + "%";
+        handle.addEventListener("pointerdown", onHandlePointerDown);
+        layer.appendChild(handle);
+      };
+      if (page === norm.start.page) addHandle("start", words[a], false);
+      if (page === norm.end.page) addHandle("end", words[b], true);
+    }
+  }
+  function selectionViewportBox() {
+    const norm = normalizedSlideSel();
+    if (!norm) return null;
+    let box = null;
+    for (let page = norm.start.page; page <= norm.end.page; page++) {
+      const wrap = document.querySelector(`#pdf-stage .page-wrap[data-page="${page}"]`);
+      if (!wrap) continue;
+      const words = wordsOfPage(page);
+      if (!words.length) continue;
+      const a = page === norm.start.page ? norm.start.index : 0;
+      const b = page === norm.end.page ? norm.end.index : words.length - 1;
+      const wr = wrap.getBoundingClientRect();
+      for (const r of C.selectionRects(words, a, b)) {
+        const left = wr.left + r.x * wr.width, top = wr.top + r.y * wr.height;
+        const right = left + r.w * wr.width, bottom = top + r.h * wr.height;
+        box = box ? { left: Math.min(box.left, left), top: Math.min(box.top, top),
+          right: Math.max(box.right, right), bottom: Math.max(box.bottom, bottom) }
+          : { left, top, right, bottom };
+      }
+    }
+    return box;
+  }
+  /* 松手出批注条：放选区上方，放不下放下方，不遮选区 */
+  function showSelectionTools() {
+    if (!syncPendingSelection()) { hideSelectionTools(); return; }
+    const box = selectionViewportBox();
+    if (!box) { hideSelectionTools(); return; }
+    lastSelBox = box;
     const tools = $("#sel-tools");
     tools.hidden = false;
     $("#sel-comment-row").hidden = true;
-    const left = Math.max(8, Math.min(window.innerWidth - 330, box.left + box.width / 2 - 160));
-    tools.style.left = left + "px";
-    tools.style.top = Math.max(64, box.top - 52) + "px";
+    const placed = C.placeSelectionTools(box,
+      { w: window.innerWidth, h: window.innerHeight },
+      { w: tools.offsetWidth || 320, h: tools.offsetHeight || 48 });
+    tools.style.left = placed.left + "px";
+    tools.style.top = placed.top + "px";
+    tools.dataset.placement = placed.placement;
+  }
+  function repositionSelectionTools() {
+    if (!lastSelBox || $("#sel-tools").hidden) return;
+    const tools = $("#sel-tools");
+    const placed = C.placeSelectionTools(lastSelBox,
+      { w: window.innerWidth, h: window.innerHeight },
+      { w: tools.offsetWidth || 320, h: tools.offsetHeight || 48 });
+    tools.style.left = placed.left + "px";
+    tools.style.top = placed.top + "px";
+  }
+  function startSlideSelection(clientX, clientY) {
+    const hit = pointToWord(clientX, clientY);
+    if (!hit) return false;
+    slideSel = { anchor: hit, focus: hit, dragging: "slide" };
+    hideSelectionTools();
+    renderSlideSelection();
+    return true;
+  }
+  function updateSlideSelection(clientX, clientY) {
+    if (!slideSel) return;
+    const hit = pointToWord(clientX, clientY);
+    if (!hit) return; /* 滑到空白保持原选区，不乱跳 */
+    if (hit.page === slideSel.focus.page && hit.index === slideSel.focus.index) return;
+    slideSel.focus = hit;
+    renderSlideSelection();
+  }
+  function finishSlideSelection() {
+    if (!slideSel) return;
+    slideSel.dragging = null;
+    renderSlideSelection();
+    showSelectionTools();
+  }
+  /* 手柄拖动微调：吸附词边界，起点/终点不互相越过 */
+  function onHandlePointerDown(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!slideSel) return;
+    const kind = e.currentTarget.dataset.selHandle;
+    slideSel.dragging = kind;
+    hideSelectionTools();
+    /* 监听挂 window：重渲染选区会重建手柄 DOM，挂手柄上会被销毁 */
+    const move = (ev) => {
+      if (!slideSel || slideSel.dragging !== kind) return;
+      ev.preventDefault();
+      const hit = pointToWord(ev.clientX, ev.clientY);
+      if (!hit) return;
+      const norm = normalizedSlideSel();
+      if (kind === "start") {
+        const clamped = (hit.page > norm.end.page ||
+          (hit.page === norm.end.page && hit.index > norm.end.index)) ? norm.end : hit;
+        slideSel.anchor = clamped; slideSel.focus = norm.end;
+      } else {
+        const clamped = (hit.page < norm.start.page ||
+          (hit.page === norm.start.page && hit.index < norm.start.index)) ? norm.start : hit;
+        slideSel.anchor = norm.start; slideSel.focus = clamped;
+      }
+      renderSlideSelection();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (slideSel) { slideSel.dragging = null; renderSlideSelection(); showSelectionTools(); }
+      suppressClickUntil = Date.now() + 400;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
   function openAnnotationPopover(a, clientX, clientY) {
     const pop = $("#anno-pop");
@@ -1675,6 +2166,8 @@ const LB = typeof document !== "undefined" ? (() => {
     ? document.createElement("canvas").getContext("2d") : null;
   function renderOcrLayer(wrap, record) {
     if (!wrap || !record || !record.words || !record.words.length) return;
+    wrap._ocrRecord = record;
+    if (cur && cur.wordCache) cur.wordCache.delete(+wrap.dataset.page);
     const layer = wrap.querySelector(".textLayer");
     if (!layer) return;
     const H = wrap.clientHeight || parseFloat(wrap.style.height) || 0;
@@ -1706,6 +2199,7 @@ const LB = typeof document !== "undefined" ? (() => {
       layer.appendChild(span);
       lastY = w.y;
     }
+    renderSlideSelection();
   }
   /* 懒 OCR 队列：打开扫描页后台识别当前页及邻近页（±1），逐页串行，
      小进度丸不遮挡阅读；失败本会话不重试；切书后排队任务作废 */
@@ -1990,6 +2484,10 @@ const LB = typeof document !== "undefined" ? (() => {
   function bind() {
     const input = $("#pdf-input");
     input.addEventListener("change", () => { importFiles(input.files); input.value = ""; });
+    const importBtn = $("#import-btn");
+    if (importBtn) importBtn.addEventListener("click", () => input.click());
+    const importClose = $("#import-progress-close");
+    if (importClose) importClose.addEventListener("click", () => hideImportProgress(0));
     const shelfSearch = $("#shelf-search"), shelfSort = $("#shelf-sort");
     if (shelfSort) shelfSort.value = shelf.sort;
     if (shelfSearch) shelfSearch.addEventListener("input", () => { shelf.query = shelfSearch.value; renderLibrary(); });
@@ -2008,9 +2506,18 @@ const LB = typeof document !== "undefined" ? (() => {
     if (annoColor) annoColor.addEventListener("change", () => { annoFilter.color = annoColor.value; if (cur) renderAnnotationList(); });
     if (annoKind) annoKind.addEventListener("change", () => { annoFilter.kind = annoKind.value; if (cur) renderAnnotationList(); });
     const grid = $("#book-grid");
-    ["dragenter", "dragover"].forEach((e) => grid.addEventListener(e, (ev) => { ev.preventDefault(); grid.classList.add("dragging"); }));
-    ["dragleave", "drop"].forEach((e) => grid.addEventListener(e, (ev) => { ev.preventDefault(); grid.classList.remove("dragging"); }));
-    grid.addEventListener("drop", (ev) => importFiles(ev.dataTransfer.files));
+    const dropTargets = [grid, document.querySelector(".import-bar-wrap")].filter(Boolean);
+    for (const target of dropTargets) {
+      ["dragenter", "dragover"].forEach((e) => target.addEventListener(e, (ev) => {
+        ev.preventDefault(); grid.classList.add("dragging");
+        if (importBtn) importBtn.classList.add("dragging");
+      }));
+      ["dragleave", "drop"].forEach((e) => target.addEventListener(e, (ev) => {
+        ev.preventDefault(); grid.classList.remove("dragging");
+        if (importBtn) importBtn.classList.remove("dragging");
+      }));
+      target.addEventListener("drop", (ev) => importFiles(ev.dataTransfer.files));
+    }
     /* 阅读卡：点遮罩关闭，Esc 关闭，Tab 在卡内循环 */
     const detailOverlay = $("#book-detail");
     detailOverlay.addEventListener("click", (e) => {
@@ -2105,7 +2612,7 @@ const LB = typeof document !== "undefined" ? (() => {
       if (e.key === "Escape") {
         if (ui.outline || ui.notes) closePanels();
         $("#anno-pop").hidden = true;
-        hideSelectionTools();
+        clearSlideSelection();
         hideControls();
         return;
       }
@@ -2120,6 +2627,10 @@ const LB = typeof document !== "undefined" ? (() => {
     });
     let resizeTimer = null;
     window.addEventListener("resize", () => {
+      if (slideSel && !slideSel.dragging) {
+        lastSelBox = selectionViewportBox();
+        repositionSelectionTools();
+      }
       if (!cur || $("#book-reader").hidden) return;
       if (cur.mode !== "width" && cur.mode !== "height") return;
       clearTimeout(resizeTimer);
@@ -2128,11 +2639,19 @@ const LB = typeof document !== "undefined" ? (() => {
     document.addEventListener("visibilitychange", () => { if (document.hidden) saveProgress(); });
     window.addEventListener("beforeunload", saveProgress);
 
-    /* 选字 -> 操作条；点击高亮 -> 评论弹窗；拖动平移（放大时） */
+    /* 滑词选字 -> 操作条；点击高亮 -> 评论弹窗；拖动平移（放大时） */
     const stage = $("#pdf-stage");
-    stage.addEventListener("mouseup", () => setTimeout(onSelectionEnd, 10));
-    stage.addEventListener("touchend", () => setTimeout(onSelectionEnd, 10));
-    let suppressClickUntil = 0, lastTap = null;
+    let lastTap = null;
+    /* 长按不弹系统菜单/整页选区，滑词由我们接管 */
+    stage.addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".page-wrap")) e.preventDefault();
+    });
+    stage.addEventListener("scroll", () => {
+      if (slideSel && !slideSel.dragging && !$("#sel-tools").hidden) {
+        lastSelBox = selectionViewportBox();
+        repositionSelectionTools();
+      }
+    }, { passive: true });
     stage.addEventListener("click", (e) => {
       if (e.target.closest("[data-dismiss-scan]")) {
         localStorage.setItem("livebook-scan-hint-dismissed", "1");
@@ -2140,9 +2659,10 @@ const LB = typeof document !== "undefined" ? (() => {
         return;
       }
       if (Date.now() < suppressClickUntil) return;
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed) return; /* 选字划线优先，不翻页不切控制条 */
+      if (e.target.closest(".sel-handle")) return;
       if (!cur) return;
+      /* 已有选区时点页面先取消选区，不翻页不切控制条 */
+      if (slideSel && !slideSel.dragging) { clearSlideSelection(); return; }
       if (e.target.closest("button, a, input, select, textarea")) return;
       /* 批注在 PDF 页面内：点高亮就地弹出评论 */
       const wrap = e.target.closest(".page-wrap");
@@ -2154,7 +2674,6 @@ const LB = typeof document !== "undefined" ? (() => {
         if (hit) { openAnnotationPopover(hit, e.clientX, e.clientY); return; }
       }
       $("#anno-pop").hidden = true;
-      hideSelectionTools();
       const stageRect = stage.getBoundingClientRect();
       const zone = C.tapZone(e.clientX - stageRect.left, stageRect.width);
       const now = Date.now();
@@ -2184,8 +2703,10 @@ const LB = typeof document !== "undefined" ? (() => {
     const touchDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     stage.addEventListener("touchstart", (e) => {
       if (!cur) return;
+      if (e.target.closest(".sel-handle")) return; /* 手柄拖动走 pointer 事件 */
       if (e.touches.length === 2) {
         if (gesture && gesture.longTimer) clearTimeout(gesture.longTimer);
+        if (slideSel && slideSel.dragging === "slide") slideSel.dragging = null; /* 捏合优先 */
         resetInnerTransform(false);
         gesture = { type: "pinch", startDist: touchDist(e.touches[0], e.touches[1]),
           startScale: cur.scale, pendingScale: cur.scale,
@@ -2195,14 +2716,26 @@ const LB = typeof document !== "undefined" ? (() => {
       } else if (e.touches.length === 1) {
         const t0 = e.touches[0];
         gesture = { type: "track", x: t0.clientX, y: t0.clientY, t: Date.now(),
-          moved: 0, locked: null, longPress: false, longTimer: null };
+          moved: 0, locked: null, longPress: false, selecting: false, longTimer: null };
         gesture.longTimer = setTimeout(() => {
-          if (gesture && gesture.type === "track" && gesture.moved <= 10)
-            gesture.longPress = true; /* 长按选字：之后不翻页 */
-        }, 450);
+          if (!gesture || gesture.type !== "track") return;
+          if (!C.shouldActivateSlideSelect({ pointerType: "touch",
+            dt: Date.now() - gesture.t, moved: gesture.moved })) return;
+          gesture.longPress = true; /* 长按进滑词：之后不翻页不滚动 */
+          gesture.selecting = startSlideSelection(gesture.x, gesture.y);
+          if (gesture.selecting) {
+            suppressClickUntil = Date.now() + 600;
+            if (navigator.vibrate) navigator.vibrate(10);
+          } else {
+            /* 扫描页 OCR 还没好：不选整页，催后台 OCR 并保留提示 */
+            scheduleOcrAround();
+            updateScanHint();
+          }
+        }, 380);
       }
     }, { passive: true });
     stage.addEventListener("touchmove", (e) => {
+      if (e.target.closest(".sel-handle")) { e.preventDefault(); return; }
       if (!cur || !gesture) return;
       if (gesture.type === "pinch" && e.touches.length === 2) {
         e.preventDefault();
@@ -2223,10 +2756,15 @@ const LB = typeof document !== "undefined" ? (() => {
       const t0 = e.touches[0];
       const dx = t0.clientX - gesture.x, dy = t0.clientY - gesture.y;
       gesture.moved = Math.max(gesture.moved, Math.hypot(dx, dy));
-      if (gesture.moved > 10 && gesture.longTimer) { clearTimeout(gesture.longTimer); gesture.longTimer = null; }
-      if (gesture.longPress) return;
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed) return;
+      if (gesture.moved > 12 && gesture.longTimer) { clearTimeout(gesture.longTimer); gesture.longTimer = null; }
+      if (gesture.selecting) {
+        /* 滑词中：逐词扩展选区，绝不翻页/滚动 */
+        e.preventDefault();
+        updateSlideSelection(t0.clientX, t0.clientY);
+        suppressClickUntil = Date.now() + 600;
+        return;
+      }
+      if (gesture.longPress) { e.preventDefault(); return; }
       if (cur.readMode === "scroll" || isZoomed()) return; /* 原生滚动/平移，不拦截 */
       if (!gesture.locked && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3)
         gesture.locked = "swipe";
@@ -2251,10 +2789,17 @@ const LB = typeof document !== "undefined" ? (() => {
         resetInnerTransform(false);
         suppressClickUntil = Date.now() + 400;
         if (Math.abs(pendingScale / startScale - 1) > 0.02) zoomTo(pendingScale, cx, cy);
+        if (slideSel && !slideSel.dragging) showSelectionTools();
         return;
       }
       const g = gesture;
       gesture = null;
+      if (g.selecting) {
+        suppressClickUntil = Date.now() + 600;
+        finishSlideSelection(); /* 松手出批注条 */
+        return;
+      }
+      if (g.longPress) { suppressClickUntil = Date.now() + 400; return; }
       if (g.locked === "swipe") {
         const t0 = e.changedTouches && e.changedTouches[0];
         const dx = t0 ? t0.clientX - g.x : 0, dy = t0 ? t0.clientY - g.y : 0;
@@ -2276,6 +2821,7 @@ const LB = typeof document !== "undefined" ? (() => {
     stage.addEventListener("touchend", endGesture, { passive: true });
     stage.addEventListener("touchcancel", () => {
       if (gesture && gesture.longTimer) clearTimeout(gesture.longTimer);
+      if (gesture && gesture.selecting) finishSlideSelection();
       gesture = null;
       resetInnerTransform(true);
     }, { passive: true });
@@ -2327,12 +2873,34 @@ const LB = typeof document !== "undefined" ? (() => {
         if (best !== cur.page) { cur.page = best; updatePageUi(); saveProgress(); markCurrentAnnotations(); }
       }, 120);
     });
-    let pan = null;
+    let pan = null, mouseCandidate = null, mouseSelecting = false;
     stage.addEventListener("pointerdown", (e) => {
-      if (e.target.closest(".textLayer") && window.getSelection().toString()) return;
+      if (e.target.closest(".sel-handle")) return;
+      if (e.pointerType === "touch") return; /* 触摸走上面的手势（长按滑词） */
+      if (e.button !== 0) return;
       pan = { x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop, moved: false };
+      /* 鼠标/笔拖动直接滑词；Alt+拖动仍是平移；单击不拖仍走点按翻页 */
+      mouseCandidate = (!e.altKey && e.target.closest(".page-wrap") &&
+        !e.target.closest("button, a, input, select, textarea"))
+        ? { x: e.clientX, y: e.clientY } : null;
+      mouseSelecting = false;
     });
     stage.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") return;
+      if (mouseCandidate && e.buttons === 1) {
+        const moved = Math.hypot(e.clientX - mouseCandidate.x, e.clientY - mouseCandidate.y);
+        if (!mouseSelecting && C.shouldActivateSlideSelect(
+          { pointerType: e.pointerType, moved })) {
+          mouseSelecting = startSlideSelection(mouseCandidate.x, mouseCandidate.y);
+          if (!mouseSelecting) mouseCandidate = null;
+        }
+        if (mouseSelecting) {
+          e.preventDefault();
+          updateSlideSelection(e.clientX, e.clientY);
+          suppressClickUntil = Date.now() + 600;
+          return;
+        }
+      }
       if (!pan || e.buttons !== 1) return;
       const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
       if (Math.abs(dx) + Math.abs(dy) > 6 && e.altKey) {
@@ -2341,7 +2909,17 @@ const LB = typeof document !== "undefined" ? (() => {
         stage.scrollTop = pan.st - dy;
       }
     });
-    stage.addEventListener("pointerup", () => { pan = null; });
+    const endMouseSelect = () => {
+      if (mouseSelecting) {
+        suppressClickUntil = Date.now() + 600;
+        finishSlideSelection();
+      }
+      mouseCandidate = null;
+      mouseSelecting = false;
+      pan = null;
+    };
+    stage.addEventListener("pointerup", endMouseSelect);
+    stage.addEventListener("pointercancel", endMouseSelect);
 
     document.querySelectorAll("[data-hl-color]").forEach((b) =>
       b.addEventListener("click", () => addAnnotation("highlight", b.dataset.hlColor, "")));
@@ -2350,10 +2928,11 @@ const LB = typeof document !== "undefined" ? (() => {
       try {
         if (pendingSelection) await navigator.clipboard.writeText(pendingSelection.quote);
       } catch (e) { alert(t("copyFailed", e.message)); }
-      hideSelectionTools();
+      clearSlideSelection();
     });
     $("#sel-comment").addEventListener("click", () => {
       $("#sel-comment-row").hidden = false;
+      repositionSelectionTools(); /* 评论行展开后仍不遮选区 */
       $("#sel-comment-input").focus();
     });
     $("#sel-comment-save").addEventListener("click", () =>
@@ -2421,6 +3000,7 @@ const LB = typeof document !== "undefined" ? (() => {
     }
     if (detail && !$("#book-detail").hidden) refreshBookDetail().catch(() => {});
     if (!$("#book-reader").hidden && cur) {
+      renderSlideSelection();
       renderAnnotationList();
       renderNotePreview();
       renderOutlineRows(); markOutline();
