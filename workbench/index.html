@@ -300,8 +300,9 @@
     <span class="shelf-tools">
       <input id="lab-search" type="search" placeholder="搜索实验…" data-i18n-ph="labSearchPh" aria-label="搜索实验" data-i18n-aria="labSearchAria" autocomplete="off" disabled>
     </span>
-    <span class="head-actions">
-      <select id="lab-new-lang" aria-label="实验语言" data-i18n-aria="labLangAria">
+    <span class="head-actions new-lab-group">
+      <label class="new-lab-label" for="lab-new-lang" data-i18n="newLabLang">新建实验语言</label>
+      <select id="lab-new-lang" aria-label="新建实验语言" data-i18n-aria="labLangAria">
         <option value="js">JavaScript</option>
         <option value="python">Python</option>
         <option value="sql">SQL</option>
@@ -337,9 +338,15 @@
     </span>
   </div>
   <div class="lab-layout">
-    <section class="lab-code-wrap" aria-label="代码编辑器" data-i18n-aria="codeEditorAria">
-      <pre id="lab-lines" aria-hidden="true">1</pre>
-      <textarea id="lab-code" spellcheck="false" aria-label="实验代码" data-i18n-aria="labCodeAria"></textarea>
+    <section class="lab-code-col">
+      <h2 data-i18n="codeTitle">代码</h2>
+      <div class="lab-code-wrap" aria-label="代码编辑器" data-i18n-aria="codeEditorAria">
+        <pre id="lab-lines" aria-hidden="true">1</pre>
+        <div class="lab-code-edit">
+          <pre id="lab-highlight" aria-hidden="true"></pre>
+          <textarea id="lab-code" spellcheck="false" aria-label="实验代码" data-i18n-aria="labCodeAria"></textarea>
+        </div>
+      </div>
     </section>
     <aside class="lab-side">
       <h2 data-i18n="output">输出</h2>
