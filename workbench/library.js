@@ -179,13 +179,134 @@ const LibraryCore = (() => {
     if (Math.abs(g.dy || 0) > Math.abs(g.dx || 0)) return "scroll";
     return "none";
   }
+  /* ---------- 阅读卡数据组装（纯逻辑） ---------- */
+  /* 批注计数：跨页同组只算一条，另数带评论的条数 */
+  function countAnnotations(list) {
+    const seen = new Set();
+    let total = 0, withComment = 0;
+    for (const a of list || []) {
+      const key = a.groupId || a.id;
+      if (seen.has(key)) continue;
+      seen.add(key); total++;
+      if ((a.comment || "").trim()) withComment++;
+    }
+    return { total, withComment };
+  }
+  /* 笔记概况：非空白字符数与非空行数，无笔记如实为 0 */
+  function noteSummary(text) {
+    const s = String(text || "");
+    return {
+      has: !!s.trim(),
+      chars: s.replace(/\s/g, "").length,
+      lines: s.split("\n").filter((l) => l.trim()).length,
+    };
+  }
+  /* 阅读卡要展示的全部数据：进度/批注/笔记都从真实记录算，缺失不编造 */
+  function bookDetailInfo(book, annotations, noteText) {
+    const p = progressInfo(book || {});
+    const anno = countAnnotations(annotations);
+    const note = noteSummary(noteText);
+    return {
+      page: p.page, pages: (book && book.pages) || 0, pct: p.pct, started: p.started,
+      finished: p.started && !!book.pages && p.page >= book.pages,
+      size: (book && book.size) || 0,
+      addedAt: (book && book.addedAt) || 0,
+      lastReadAt: (book && book.lastReadAt) || 0,
+      isbn: ((book && book.isbn) || "").trim(),
+      publisher: ((book && book.publisher) || "").trim(),
+      annotationCount: anno.total, commentCount: anno.withComment,
+      noteChars: note.chars, noteLines: note.lines, hasNote: note.has,
+    };
+  }
+  /* 旧书补提取条件：任一字段为空且从未提取过（手动保存后不再自动提取） */
+  function needsMetaExtraction(book) {
+    if (!book || book.metaExtractTried) return false;
+    return !String(book.isbn || "").trim() || !String(book.publisher || "").trim();
+  }
+
+  /* ---------- ISBN / 出版社提取（纯逻辑） ----------
+     来源：PDF 元数据 + 前几页（版权页）文字层。扫描版无文字层提取不到，
+     返回空字符串，界面显示「未识别」，绝不编造。 */
+  function isValidIsbn13(digits) {
+    if (!/^97[89]\d{10}$/.test(digits || "")) return false;
+    let sum = 0;
+    for (let i = 0; i < 13; i++) sum += Number(digits[i]) * (i % 2 ? 3 : 1);
+    return sum % 10 === 0; /* 校验位防误报：随机 13 位数字只有约 1/10 能过 */
+  }
+  function extractIsbn(text) {
+    const s = String(text || "");
+    const candidates = [];
+    const re = /97[89](?:[ -]?\d){10}/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const before = s[m.index - 1] || "", after = s[m.index + m[0].length] || "";
+      if (/\d/.test(before) || /\d/.test(after)) continue; /* 更长数字串的一部分，不是 ISBN */
+      const digits = m[0].replace(/\D/g, "");
+      if (!isValidIsbn13(digits)) continue;
+      const labeled = /ISBN/i.test(s.slice(Math.max(0, m.index - 24), m.index));
+      candidates.push({ value: m[0].replace(/\s+/g, "-"), labeled });
+    }
+    const pick = candidates.find((c) => c.labeled) || candidates[0];
+    return pick ? pick.value : "";
+  }
+  const PUBLISHER_BLACKLIST = /^(本|该|此|各|某|原|新)?(出版社|出版集团|出版公司)$/;
+  function cleanPublisherName(raw) {
+    let name = String(raw || "").trim()
+      .replace(/^[^一-鿿A-Za-z]+/, "")
+      .replace(/^(本书|本刊)?(由|经|与|和|及)+/, "")
+      .trim();
+    if (name.length < 4 || name.length > 24) return "";
+    if (PUBLISHER_BLACKLIST.test(name)) return "";
+    if (/[的了是为在地址电话网址发行印刷经销]/.test(name.replace(/(出版社|出版集团|出版公司)$/, ""))) return "";
+    return name;
+  }
+  function publisherFromText(text) {
+    const s = String(text || "");
+    const cn = /([一-鿿A-Za-z·]{2,24}?(?:出版社|出版集团|出版公司))/g;
+    let m;
+    while ((m = cn.exec(s))) {
+      /* 只取最后一个分隔符之后的部分，避免把整句吞进来 */
+      const tail = m[1].split(/[：:、，。；;《》「」\s]/).pop();
+      const name = cleanPublisherName(tail);
+      if (name) return name;
+    }
+    const en = /\b([A-Z][A-Za-z&.'-]*(?:\s+[A-Z][A-Za-z&.'-]*){0,4}\s+(?:University\s+)?(?:Press|Publishing(?:\s+House)?|Publishers))\b/;
+    const hit = s.match(en);
+    return hit ? hit[1].trim() : "";
+  }
+  function extractPublisher(text) {
+    const lines = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+    /* 第一遍：带标签的行（出版社：/出版发行：/Publisher:）最可信 */
+    for (const line of lines) {
+      const labeled = line.match(/(出版社|出版单位|出版者|出版发行|Publisher|Published by)\s*([:：])?\s*(.+)$/i);
+      if (!labeled) continue;
+      const rest = labeled[3].trim();
+      const named = publisherFromText(rest);
+      if (named) return named;
+      /* 标签后直接就是名字（如 Publisher: Springer）：必须有冒号，
+         短且不像地址/否定说法才收，防「本书的出版社没有写明」误报 */
+      if (!labeled[2] && !/^(Publisher|Published by)$/i.test(labeled[1])) continue;
+      const bare = rest.split(/[，。；;|]/)[0].trim();
+      if (bare && bare.length <= 40 && !/地址|电话|网址|没有|未写|不详|未知|http|www\.|@|\d{5,}/i.test(bare) &&
+          !PUBLISHER_BLACKLIST.test(bare)) return bare;
+    }
+    /* 第二遍：正文里出现的「××出版社/出版集团」 */
+    for (const line of lines) {
+      const named = publisherFromText(line);
+      if (named) return named;
+    }
+    return "";
+  }
+  function extractBookMeta(text) {
+    return { isbn: extractIsbn(text), publisher: extractPublisher(text) };
+  }
   const COLORS = {
     yellow: { label: "黄", css: "rgba(255,213,79,.45)", rgb: [1, 0.84, 0.31] },
     green: { label: "绿", css: "rgba(129,199,132,.45)", rgb: [0.51, 0.78, 0.52] },
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, extractIsbn, extractPublisher, extractBookMeta, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -199,6 +320,8 @@ const LB = typeof document !== "undefined" ? (() => {
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const fmtDate = (v) => v ? new Date(v).toLocaleDateString(locale()) : "—";
+  const fmtDateTime = (v) => v ? new Date(v).toLocaleString(locale(),
+    { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   /* pickTitle 的中文兜底是存量哨兵值，显示时按当前语言呈现 */
   const displayTitle = (b) => {
     const title = C.pickTitle(b.title, b.fileName);
@@ -275,6 +398,21 @@ const LB = typeof document !== "undefined" ? (() => {
     "PDFLib", t("pdfLibLoadFailed"));
 
   /* ---------- 书架 ---------- */
+  /* ISBN/出版社提取：先 PDF 元数据，再扫前 5 页文字层（版权页通常在内）。
+     扫描版无文字层提取不到就留空，界面显示「未识别」，不编造。 */
+  async function extractMetaFromDoc(doc, metaInfo) {
+    const lines = [];
+    if (metaInfo) for (const [k, v] of Object.entries(metaInfo))
+      if (typeof v === "string" && v.trim()) lines.push(k + ": " + v.trim());
+    const scanPages = Math.min(5, doc.numPages);
+    for (let p = 1; p <= scanPages; p++) {
+      try {
+        const page = await doc.getPage(p);
+        lines.push(C.textItemsToText((await page.getTextContent()).items));
+      } catch (_) { /* 单页读不到跳过，其余页继续 */ }
+    }
+    return C.extractBookMeta(lines.join("\n"));
+  }
   async function importFiles(files) {
     const list = [...files].filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
     if (!list.length) { alert(t("choosePdf")); return; }
@@ -292,8 +430,8 @@ const LB = typeof document !== "undefined" ? (() => {
       try {
       const buf = await file.arrayBuffer();
       const doc = await lib.getDocument({ data: buf.slice(0) }).promise;
-      let metaTitle = "";
-      try { const meta = await doc.getMetadata(); metaTitle = (meta.info && meta.info.Title) || ""; } catch (_) { /* 无元数据 */ }
+      let metaTitle = "", metaInfo = null;
+      try { const meta = await doc.getMetadata(); metaInfo = meta.info || null; metaTitle = (metaInfo && metaInfo.Title) || ""; } catch (_) { /* 无元数据 */ }
       let cover = "";
       try {
         const page = await doc.getPage(1);
@@ -303,11 +441,14 @@ const LB = typeof document !== "undefined" ? (() => {
         await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
         cover = c.toDataURL("image/jpeg", 0.78);
       } catch (_) { /* 封面失败不阻断导入 */ }
+      const extracted = await extractMetaFromDoc(doc, metaInfo)
+        .catch(() => ({ isbn: "", publisher: "" }));
       const id = uid();
       try {
         await put("files", { id, blob: new Blob([buf], { type: "application/pdf" }) });
         await put("books", { id, title: C.pickTitle(metaTitle, file.name), fileName: file.name,
           pages: doc.numPages, size: file.size, cover,
+          isbn: extracted.isbn, publisher: extracted.publisher, metaExtractTried: true,
           addedAt: Date.now(), lastReadAt: 0, progressPage: 1 });
       } catch (e) {
         await del("files", id).catch(() => {}); /* 书目没写成不留孤儿文件 */
@@ -335,69 +476,231 @@ const LB = typeof document !== "undefined" ? (() => {
     if (noMatch) noMatch.hidden = !(all.length && !books.length);
     const importCard = `
       <button type="button" id="import-card" class="import-card">
-        <span class="import-plus">＋</span><span>${t("importPdf")}</span>
+        <span class="import-plus" aria-hidden="true">＋</span><span>${t("importPdf")}</span>
         <span class="import-hint">${t("importHint")}</span>
       </button>`;
+    /* 书卡保持干净：封面 + 书名 + 进度细条，信息与操作全进阅读卡 */
+    $("#book-grid").classList.toggle("is-empty", all.length === 0);
     $("#book-grid").innerHTML = importCard + books.map((b) => {
       const p = C.progressInfo(b);
       const title = displayTitle(b);
       return `
       <article class="book-card">
-        <a class="book-cover" href="#/book/${b.id}" aria-label="${esc(t(p.started ? "continueReadingTitle" : "startReadingTitle", title))}">
-          ${b.cover ? `<img alt="" src="${b.cover}">` : `<span class="book-cover-fallback">${esc(title.slice(0, 1))}</span>`}
-          <span class="book-continue">${p.started ? `${t("continueReading")} · ${p.page}` : t("startReading")}</span>
-          ${p.started ? `<span class="cover-progress"><span style="width:${p.pct}%"></span></span>` : ""}
-        </a>
-        <div class="book-meta">
-          <a class="book-title" href="#/book/${b.id}" title="${esc(title)}">${esc(title)}</a>
-          <p>${b.pages} ${t("pages")} · ${fmtSize(b.size)}${p.started ? ` · ${t("readPct", p.pct)}` : ""}</p>
-          <p>${p.started ? `${t("lastRead")} ${fmtDate(b.lastReadAt)}` : t("unread")}</p>
-        </div>
-        <div class="book-menu-wrap">
-          <button type="button" class="icon-btn" data-menu="${b.id}" aria-label="${t("bookMenu")}" aria-haspopup="menu" aria-expanded="false">⋯</button>
-          <div class="book-menu" data-menu-for="${b.id}" hidden role="menu">
-            <button type="button" data-rename="${b.id}">${t("rename")}</button>
-            <button type="button" data-export-annotated="${b.id}">${t("exportAnnotatedPdf")}</button>
-            <button type="button" class="danger" data-del="${b.id}">${t("delete")}</button>
-          </div>
-        </div>
+        <button type="button" class="book-open" data-open-book="${b.id}"
+          aria-haspopup="dialog" aria-label="${esc(t("viewBookDetail", title))}">
+          <span class="book-cover">
+            ${b.cover ? `<img alt="" src="${b.cover}">` : `<span class="book-cover-fallback">${esc(title.slice(0, 1))}</span>`}
+          </span>
+          <span class="book-title" title="${esc(title)}">${esc(title)}</span>
+          <span class="book-progress" role="img"
+            aria-label="${esc(p.started ? t("readPct", p.pct) : t("unread"))}">
+            <span style="width:${p.started ? p.pct : 0}%"></span>
+          </span>
+        </button>
       </article>`;
     }).join("");
     $("#import-card").addEventListener("click", () => $("#pdf-input").click());
-    const byId = (id) => books.find((b) => b.id === id);
-    $("#book-grid").querySelectorAll("[data-menu]").forEach((btn) =>
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const menu = document.querySelector(`[data-menu-for="${btn.dataset.menu}"]`);
-        const wasHidden = menu.hidden;
-        closeBookMenus();
-        menu.hidden = !wasHidden;
-        btn.setAttribute("aria-expanded", menu.hidden ? "false" : "true");
-      }));
-    $("#book-grid").querySelectorAll("[data-rename]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const book = byId(btn.dataset.rename);
-        const title = prompt(t("bookNamePrompt"), displayTitle(book));
-        if (title && title.trim()) { book.title = title.trim(); await put("books", book); renderLibrary(); }
-      }));
-    $("#book-grid").querySelectorAll("[data-export-annotated]").forEach((btn) =>
-      btn.addEventListener("click", () => exportAnnotatedPdf(byId(btn.dataset.exportAnnotated))
-        .catch((e) => alert(e.message))));
-    $("#book-grid").querySelectorAll("[data-del]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const book = byId(btn.dataset.del);
-        if (!confirm(t("deleteBookConfirm", displayTitle(book)))) return;
-        await del("books", book.id); await del("files", book.id); await del("notes", book.id);
-        for (const a of await annotationsOf(book.id)) await del("annotations", a.id);
+    $("#book-grid").querySelectorAll("[data-open-book]").forEach((btn) =>
+      btn.addEventListener("click", () => openBookDetail(btn.dataset.openBook, btn)));
+  }
+
+  /* ---------- 书籍阅读卡 ---------- */
+  let detail = null; /* {book, trigger, seq, extracting} */
+  const metaAttemptedSession = new Set(); /* 本次会话已试过补提取的书，失败不反复刷 */
+  function detailCoverHtml(book, title) {
+    return book.cover ? `<img alt="" src="${book.cover}">`
+      : `<span class="book-cover-fallback">${esc(title.slice(0, 1))}</span>`;
+  }
+  function renderBookDetail(info, noteUpdatedAt) {
+    const book = detail.book;
+    const title = displayTitle(book);
+    const extracting = detail.extracting;
+    const metaValue = (v) => v ? esc(v) : (extracting ? t("metaExtracting") : t("metaUnknown"));
+    const progressText = !info.started ? t("progressNotStarted", info.pages)
+      : info.finished ? t("progressFinished", info.pages)
+      : t("progressPageOf", info.page, info.pages);
+    const annoText = info.commentCount
+      ? t("annoCommentSummary", info.annotationCount, info.commentCount)
+      : t("annoSummary", info.annotationCount);
+    const noteText = info.hasNote
+      ? t("noteSummary", info.noteChars) + (noteUpdatedAt ? " · " + t("noteUpdated", fmtDate(noteUpdatedAt)) : "")
+      : t("noteNone");
+    const row = (label, value) => `<div class="detail-meta-row"><dt>${label}</dt><dd>${value}</dd></div>`;
+    /* 重渲染不丢正在编辑的 ISBN/出版社，也不丢键盘焦点 */
+    const prevForm = $("#book-detail-card").querySelector("[data-detail-edit-form]:not([hidden])");
+    const editing = prevForm ? { isbn: prevForm.isbn.value, publisher: prevForm.publisher.value } : null;
+    $("#book-detail-card").innerHTML = `
+      <button type="button" class="detail-close" data-detail-close aria-label="${t("close")}">×</button>
+      <div class="detail-cover">${detailCoverHtml(book, title)}</div>
+      <div class="detail-head">
+        <h2 id="detail-title">${esc(title)}</h2>
+        ${book.fileName && book.fileName !== title ? `<p class="detail-file">${esc(book.fileName)}</p>` : ""}
+      </div>
+      <div class="detail-progress">
+        <span class="detail-pct">${info.started ? info.pct : 0}%</span>
+        <span class="detail-progress-main">
+          <span class="detail-progress-track"><span style="width:${info.started ? info.pct : 0}%"></span></span>
+          <span class="detail-progress-text">${progressText}</span>
+        </span>
+      </div>
+      <div class="detail-meta-wrap">
+        <dl class="detail-meta">
+          ${row(t("detailPages"), info.pages + " " + t("pages"))}
+          ${row(t("detailSize"), fmtSize(info.size))}
+          ${row(t("detailAdded"), fmtDateTime(info.addedAt))}
+          ${row(t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
+          ${row(t("detailIsbn"), metaValue(info.isbn))}
+          ${row(t("detailPublisher"), metaValue(info.publisher))}
+          ${row(t("annotations"), annoText)}
+          ${row(t("notes"), noteText)}
+        </dl>
+        <button type="button" class="detail-edit-toggle" data-detail-edit>${t("editMeta")}</button>
+        <form class="detail-edit" data-detail-edit-form hidden>
+          <label>${t("detailIsbn")}<input name="isbn" type="text" value="${esc(info.isbn)}"
+            placeholder="${t("isbnPh")}" autocomplete="off"></label>
+          <label>${t("detailPublisher")}<input name="publisher" type="text" value="${esc(info.publisher)}"
+            placeholder="${t("publisherPh")}" autocomplete="off"></label>
+          <span class="detail-edit-actions">
+            <button type="submit" class="primary-btn">${t("save")}</button>
+            <button type="button" class="ghost-btn" data-detail-edit-cancel>${t("cancel")}</button>
+          </span>
+        </form>
+      </div>
+      <div class="detail-actions">
+        <a class="primary-btn detail-read" href="#/book/${book.id}" data-detail-read>
+          ${info.started ? t("continueReading") : t("startReading")}</a>
+        <button type="button" class="ghost-btn" data-detail-export>${t("exportAnnotatedPdf")}</button>
+        <button type="button" class="ghost-btn" data-detail-rename>${t("rename")}</button>
+        <button type="button" class="ghost-btn detail-delete" data-detail-delete>${t("delete")}</button>
+        <p class="detail-status" data-detail-status aria-live="polite"></p>
+      </div>`;
+    bindBookDetail();
+    const card = $("#book-detail-card");
+    if (editing) {
+      const form = card.querySelector("[data-detail-edit-form]");
+      form.hidden = false;
+      form.isbn.value = editing.isbn;
+      form.publisher.value = editing.publisher;
+    }
+    if (!$("#book-detail").hidden && !card.contains(document.activeElement)) {
+      const readBtn = card.querySelector("[data-detail-read]");
+      if (readBtn) readBtn.focus({ preventScroll: true });
+    }
+  }
+  async function refreshBookDetail() {
+    if (!detail) return;
+    const seq = detail.seq;
+    const [annotations, noteRec] = await Promise.all([
+      annotationsOf(detail.book.id).catch(() => []),
+      get("notes", detail.book.id).catch(() => null),
+    ]);
+    if (!detail || detail.seq !== seq) return;
+    detail.info = C.bookDetailInfo(detail.book, annotations, noteRec ? noteRec.text : "");
+    detail.noteUpdatedAt = noteRec ? noteRec.updatedAt : 0;
+    renderBookDetail(detail.info, detail.noteUpdatedAt);
+  }
+  /* 旧书补提取：字段为空且没试过才扫一次，成功保存（含没找到）；
+     加载失败只记本次会话，不落盘，下次打开还能再试，不刷屏 */
+  async function maybeExtractMeta() {
+    if (!detail || !C.needsMetaExtraction(detail.book)) return;
+    if (metaAttemptedSession.has(detail.book.id)) return;
+    metaAttemptedSession.add(detail.book.id);
+    const seq = detail.seq;
+    detail.extracting = true;
+    if (detail.info) renderBookDetail(detail.info, detail.noteUpdatedAt);
+    try {
+      const fileRec = await get("files", detail.book.id);
+      if (!fileRec) throw new Error(t("pdfMissing"));
+      const lib = await pdfjs();
+      const doc = await lib.getDocument({ data: await fileRec.blob.arrayBuffer() }).promise;
+      let metaInfo = null;
+      try { metaInfo = (await doc.getMetadata()).info || null; } catch (_) { /* 无元数据 */ }
+      const extracted = await extractMetaFromDoc(doc, metaInfo);
+      await doc.destroy().catch(() => {});
+      if (!detail || detail.seq !== seq) return;
+      if (!String(detail.book.isbn || "").trim() && extracted.isbn) detail.book.isbn = extracted.isbn;
+      if (!String(detail.book.publisher || "").trim() && extracted.publisher)
+        detail.book.publisher = extracted.publisher;
+      detail.book.metaExtractTried = true;
+      await put("books", detail.book);
+    } catch (_) { /* 提取失败留空显示未识别，不打扰 */ }
+    if (!detail || detail.seq !== seq) return;
+    detail.extracting = false;
+    await refreshBookDetail();
+  }
+  async function openBookDetail(id, trigger) {
+    const book = await get("books", id);
+    if (!book) return;
+    detail = { book, trigger: trigger || null, seq: Date.now() + Math.random(),
+      extracting: false, info: null, noteUpdatedAt: 0 };
+    const overlay = $("#book-detail");
+    overlay.hidden = false;
+    document.body.classList.add("detail-open");
+    detail.info = C.bookDetailInfo(book, [], "");
+    renderBookDetail(detail.info, 0);
+    const readBtn = overlay.querySelector("[data-detail-read]");
+    if (readBtn) readBtn.focus();
+    await refreshBookDetail();
+    maybeExtractMeta();
+  }
+  function closeBookDetail(restoreFocus = true) {
+    if (!detail) return;
+    const trigger = detail.trigger;
+    detail = null;
+    $("#book-detail").hidden = true;
+    document.body.classList.remove("detail-open");
+    if (restoreFocus && trigger && trigger.isConnected) trigger.focus();
+  }
+  function bindBookDetail() {
+    const card = $("#book-detail-card");
+    const status = (msg) => {
+      const el = card.querySelector("[data-detail-status]");
+      if (el) el.textContent = msg;
+    };
+    card.querySelector("[data-detail-close]").addEventListener("click", () => closeBookDetail());
+    card.querySelector("[data-detail-read]").addEventListener("click", () => closeBookDetail(false));
+    card.querySelector("[data-detail-export]").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true; status(t("exporting"));
+      try {
+        await exportAnnotatedPdf(detail.book);
+        status(t("exportDone"));
+      } catch (err) { status(err.message); }
+      btn.disabled = false;
+    });
+    card.querySelector("[data-detail-rename]").addEventListener("click", async () => {
+      const title = prompt(t("bookNamePrompt"), displayTitle(detail.book));
+      if (title && title.trim()) {
+        detail.book.title = title.trim();
+        await put("books", detail.book);
+        await refreshBookDetail();
         renderLibrary();
-      }));
+      }
+    });
+    card.querySelector("[data-detail-delete]").addEventListener("click", async () => {
+      const book = detail.book;
+      if (!confirm(t("deleteBookConfirm", displayTitle(book)))) return;
+      await del("books", book.id); await del("files", book.id); await del("notes", book.id);
+      for (const a of await annotationsOf(book.id)) await del("annotations", a.id);
+      closeBookDetail(false);
+      renderLibrary();
+    });
+    const form = card.querySelector("[data-detail-edit-form]");
+    card.querySelector("[data-detail-edit]").addEventListener("click", () => {
+      form.hidden = false;
+      form.querySelector("input").focus();
+    });
+    card.querySelector("[data-detail-edit-cancel]").addEventListener("click", () => { form.hidden = true; });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      detail.book.isbn = form.isbn.value.trim().replace(/\s+/g, "-");
+      detail.book.publisher = form.publisher.value.trim();
+      detail.book.metaExtractTried = true; /* 手动定版，不再自动提取覆盖 */
+      await put("books", detail.book);
+      await refreshBookDetail();
+      status(t("metaSaved"));
+    });
   }
-  function closeBookMenus() {
-    document.querySelectorAll(".book-menu").forEach((m) => { m.hidden = true; });
-    document.querySelectorAll("[data-menu]").forEach((b) => b.setAttribute("aria-expanded", "false"));
-  }
-  document.addEventListener("click", closeBookMenus);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBookMenus(); });
 
   /* ---------- 阅读器 ---------- */
   let cur = null; // {book, doc, page, scale, mode, rendering, pending, annotations, hasText}
@@ -1036,6 +1339,24 @@ const LB = typeof document !== "undefined" ? (() => {
     ["dragenter", "dragover"].forEach((e) => grid.addEventListener(e, (ev) => { ev.preventDefault(); grid.classList.add("dragging"); }));
     ["dragleave", "drop"].forEach((e) => grid.addEventListener(e, (ev) => { ev.preventDefault(); grid.classList.remove("dragging"); }));
     grid.addEventListener("drop", (ev) => importFiles(ev.dataTransfer.files));
+    /* 阅读卡：点遮罩关闭，Esc 关闭，Tab 在卡内循环 */
+    const detailOverlay = $("#book-detail");
+    detailOverlay.addEventListener("click", (e) => {
+      if (e.target === detailOverlay || e.target.hasAttribute("data-detail-backdrop"))
+        closeBookDetail();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (!detail || detailOverlay.hidden) return;
+      if (e.key === "Escape") { e.preventDefault(); closeBookDetail(); return; }
+      if (e.key !== "Tab") return;
+      const focusables = [...detailOverlay.querySelectorAll(
+        "a[href], button:not([disabled]), input:not([disabled])")]
+        .filter((el) => el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
 
     $("#page-prev").addEventListener("click", () => { if (cur) gotoPage(cur.page - 1); showControls(); });
     $("#page-next").addEventListener("click", () => { if (cur) gotoPage(cur.page + 1); showControls(); });
@@ -1365,6 +1686,7 @@ const LB = typeof document !== "undefined" ? (() => {
     $("#lab-editor").hidden = true;
     const dataPage = $("#data"); if (dataPage) dataPage.hidden = true;
     document.body.classList.toggle("reading", view === "book");
+    if (view !== "library") closeBookDetail(false);
     document.querySelectorAll(".topnav a").forEach((a) =>
       a.classList.toggle("active", a.dataset.nav === (view === "library" || view === "book" ? "library" : "docs")));
     if (view === "library") {
@@ -1387,6 +1709,7 @@ const LB = typeof document !== "undefined" ? (() => {
       document.title = t("navLibrary") + " · LiveBook";
       renderLibrary().catch(() => {});
     }
+    if (detail && !$("#book-detail").hidden) refreshBookDetail().catch(() => {});
     if (!$("#book-reader").hidden && cur) {
       renderAnnotationList();
       renderNotePreview();
