@@ -936,13 +936,10 @@ const LB = typeof document !== "undefined" ? (() => {
     const hidden = !job && (state === "done" || state === "skipped");
     const pct = job ? info.percent
       : C.ocrBookPercent(total, Math.max(info.done, info.ocrDone), 0);
-    const action = job ? "cancel" : "start";
-    const label = job ? t("preOcrCancel")
-      : state === "unknown" ? t("preOcrBtn") : t("preOcrResume");
+    /* 只显示进度状态，不给手动按钮：导入后与打开站点时自动后台续跑 */
     return `<span class="book-ocr-row" data-ocr-row="${book.id}"${hidden ? " hidden" : ""}>
       <span class="book-ocr-status" data-ocr-status>${esc(ocrStatusText(state, info))}</span>
       <span class="book-ocr-track" aria-hidden="true"><span data-ocr-fill style="width:${pct}%"></span></span>
-      <button type="button" class="book-ocr-btn" data-ocr-action="${action}" data-ocr-book="${book.id}"${hidden ? " hidden" : ""}>${ic("scan")} ${esc(label)}</button>
     </span>`;
   }
   function updateOcrRowEl(row, job) {
@@ -954,13 +951,6 @@ const LB = typeof document !== "undefined" ? (() => {
     if (status) status.textContent = ocrStatusText(state, { ...job, percent: pct });
     const fill = row.querySelector("[data-ocr-fill]");
     if (fill) fill.style.width = pct + "%";
-    const btn = row.querySelector("[data-ocr-action]");
-    if (btn) {
-      const finished = !!job.finalState;
-      btn.hidden = finished && (state === "done" || state === "skipped");
-      btn.dataset.ocrAction = finished ? "start" : "cancel";
-      btn.innerHTML = ic("scan") + " " + esc(finished ? t("preOcrResume") : t("preOcrCancel"));
-    }
   }
   function renderOcrPanel() {
     const panel = $("#ocr-job-panel");
@@ -1709,11 +1699,6 @@ const LB = typeof document !== "undefined" ? (() => {
     });
     const ocrBtn = card.querySelector("[data-detail-ocr]");
     if (ocrBtn) ocrBtn.addEventListener("click", () => runMetaOcr());
-    const preOcrBtn = card.querySelector("[data-detail-ocr-box] [data-ocr-action]");
-    if (preOcrBtn) preOcrBtn.addEventListener("click", () => {
-      if (preOcrBtn.dataset.ocrAction === "cancel") cancelPreOcr(detail.book.id);
-      else enqueuePreOcr(detail.book, { showPanel: true });
-    });
   }
 
   /* ---------- 阅读器 ---------- */
@@ -2916,7 +2901,23 @@ const LB = typeof document !== "undefined" ? (() => {
   }
 
   /* ---------- 事件绑定 ---------- */
+  /* 打开站点自动续跑：未完成/已取消/已中断/失败的扫描书全部排队后台识别，
+     不需要用户点任何按钮；本次会话取消的下次打开再自动续 */
+  async function autoResumeOcr() {
+    const all = await getAll("books").catch(() => []);
+    for (const book of all) {
+      const state = book.ocr && book.ocr.state;
+      if (state === "skipped") continue;
+      if (state === "done") {
+        /* 备份恢复清了缓存时 done 名不副实，自动补齐 */
+        const cached = await ocrCacheCount(book.id).catch(() => 0);
+        if (!book.ocr.ocrDone || cached >= book.ocr.ocrDone) continue;
+      }
+      enqueuePreOcr(book);
+    }
+  }
   function bind() {
+    autoResumeOcr().catch(() => {});
     const input = $("#pdf-input");
     input.addEventListener("change", () => { importFiles(input.files); input.value = ""; });
     const importBtn = $("#import-btn");
@@ -2934,15 +2935,6 @@ const LB = typeof document !== "undefined" ? (() => {
     if (ocrJobCancel) ocrJobCancel.addEventListener("click", () => {
       const job = preOcrActiveJob || preOcrQueue[0];
       if (job) cancelPreOcr(job.bookId);
-    });
-    const bookGrid = $("#book-grid");
-    if (bookGrid) bookGrid.addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-ocr-action]");
-      if (!btn) return;
-      const bookId = btn.dataset.ocrBook;
-      if (btn.dataset.ocrAction === "cancel") { cancelPreOcr(bookId); return; }
-      const book = await get("books", bookId).catch(() => null);
-      if (book) enqueuePreOcr(book, { showPanel: true });
     });
     const shelfSearch = $("#shelf-search"), shelfSort = $("#shelf-sort");
     if (shelfSort) shelfSort.value = shelf.sort;
