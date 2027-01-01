@@ -767,10 +767,10 @@ const LibraryCore = (() => {
   }
   const isLargeImport = (size) => (Number(size) || 0) >= 100 * 1024 * 1024;
   const COLORS = {
-    yellow: { label: "黄", css: "rgba(255,213,79,.45)", rgb: [1, 0.84, 0.31] },
-    green: { label: "绿", css: "rgba(129,199,132,.45)", rgb: [0.51, 0.78, 0.52] },
-    pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
-    blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
+    yellow: { label: "黄", css: "rgba(255,214,64,.38)", solid: "#e8a100", rgb: [1, 0.84, 0.25] },
+    green: { label: "绿", css: "rgba(105,240,174,.34)", solid: "#0da35e", rgb: [0.41, 0.94, 0.68] },
+    pink: { label: "粉", css: "rgba(255,138,188,.34)", solid: "#e5498a", rgb: [1, 0.54, 0.74] },
+    blue: { label: "蓝", css: "rgba(110,190,255,.34)", solid: "#1f8ae0", rgb: [0.43, 0.75, 1] },
   };
   return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
@@ -2170,12 +2170,14 @@ const LB = typeof document !== "undefined" ? (() => {
     document.querySelectorAll("#pdf-stage .page-wrap").forEach((wrap) => {
       const pageNum = +wrap.dataset.page;
       const list = cur.annotations.filter((a) => a.page === pageNum && a.rects && a.rects.length);
-      wrap.querySelector(".hl-layer").innerHTML = list.map((a) => a.rects.map((r) => {
+      wrap.querySelector(".hl-layer").innerHTML = list.map((a) => a.rects.map((r, i) => {
         const color = C.COLORS[a.color] || C.COLORS.yellow;
         const style = `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`;
+        /* 多行衔接：首行只圆左端、末行只圆右端、中间行方角贴合 */
+        const pos = a.rects.length === 1 ? "only" : i === 0 ? "first" : i === a.rects.length - 1 ? "last" : "mid";
         return a.kind === "underline"
-          ? `<div class="hl-rect underline ${a.id === flashId ? "flash" : ""}" style="${style};border-bottom-color:${color.css.replace(/[\d.]+\)$/, "1)")}"></div>`
-          : `<div class="hl-rect ${a.id === flashId ? "flash" : ""}" style="${style};background:${color.css}"></div>`;
+          ? `<div class="hl-rect underline pos-${pos} ${a.id === flashId ? "flash" : ""}" style="${style};border-bottom-color:${color.solid}"></div>`
+          : `<div class="hl-rect pos-${pos} ${a.id === flashId ? "flash" : ""}" style="${style};background:${color.css}"></div>`;
       }).join("")).join("");
     });
   }
@@ -2736,11 +2738,13 @@ const LB = typeof document !== "undefined" ? (() => {
       for (const rect of a.rects) {
         const p = C.fractionToPdfRect(rect, width, height);
         if (a.kind === "underline") {
-          page.drawLine({ start: { x: p.x, y: p.y + 1 }, end: { x: p.x + p.width, y: p.y + 1 },
-            thickness: 1.4, color: rgb(r, g, b) });
+          page.drawLine({ start: { x: p.x, y: p.y + 0.5 }, end: { x: p.x + p.width, y: p.y + 0.5 },
+            thickness: 1.1, color: rgb(r, g, b), opacity: 0.9 });
         } else {
-          page.drawRectangle({ x: p.x, y: p.y, width: p.width, height: p.height,
-            color: rgb(r, g, b), opacity: 0.38 });
+          /* 高亮上下各收 6% 贴合字高，不顶满行距 */
+          page.drawRectangle({ x: p.x - 0.5, y: p.y + p.height * 0.06,
+            width: p.width + 1, height: p.height * 0.88,
+            color: rgb(r, g, b), opacity: 0.32 });
         }
       }
       if (a.comment) {

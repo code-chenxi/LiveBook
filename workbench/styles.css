@@ -549,9 +549,19 @@ body.reading .footer { display: none; }
 .textLayer span, .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
 .textLayer ::selection { background: rgba(26,115,232,.32); }
 .hl-layer { position: absolute; inset: 0; pointer-events: none; }
-.hl-rect { position: absolute; border-radius: 2px; mix-blend-mode: multiply; }
-[data-theme="dark"] .hl-rect { mix-blend-mode: normal; opacity: .85; }
-.hl-rect.underline { background: transparent !important; border-bottom: 2px solid; }
+.hl-rect {
+  position: absolute; mix-blend-mode: multiply;
+  transform: scaleY(.88); transform-origin: center;
+}
+.hl-rect.pos-only { border-radius: 3px; }
+.hl-rect.pos-first { border-radius: 3px 0 0 3px; }
+.hl-rect.pos-mid { border-radius: 0; }
+.hl-rect.pos-last { border-radius: 0 3px 3px 0; }
+[data-theme="dark"] .hl-rect { mix-blend-mode: normal; opacity: .9; }
+.hl-rect.underline {
+  background: transparent !important; transform: translateY(-1px);
+  border-bottom: 1.5px solid; border-radius: 0;
+}
 .hl-rect.flash { animation: hl-flash 1.6s ease; }
 @keyframes hl-flash { 0%, 60% { outline: 2px solid var(--accent); outline-offset: 1px; } 100% { outline: 0; } }
 
