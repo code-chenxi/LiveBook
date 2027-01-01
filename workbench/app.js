@@ -178,7 +178,8 @@ if (typeof document !== "undefined") (() => {
       el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
       document.body.appendChild(el);
     }
-    el.textContent = msg;
+    el.innerHTML = (window.LiveBookIcons ? window.LiveBookIcons.icon("checkCircle") : "") + "<span></span>";
+    el.querySelector("span").textContent = msg;
     el.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove("show"), 2200);

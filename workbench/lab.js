@@ -324,6 +324,7 @@ if (typeof document !== "undefined") (() => {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const ic = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
 
   const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
   const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
