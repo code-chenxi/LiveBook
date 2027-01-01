@@ -46,7 +46,7 @@
 
 <main id="home" class="page">
   <section class="intro">
-    <h1><span aria-hidden="true">🗂️</span> <span data-i18n="docsTitle">设计与计划文档</span></h1>
+    <h1><span class="page-ic" data-icon="folder" aria-hidden="true"></span> <span data-i18n="docsTitle">设计与计划文档</span></h1>
     <p id="stats" class="stats"></p>
     <nav id="groups" class="groups" aria-label="文档分组" data-i18n-aria="groupsAria"></nav>
   </section>
@@ -68,7 +68,7 @@
 
 <main id="library" class="page library-page" hidden>
   <section class="library-head">
-    <h1><span aria-hidden="true">📚</span> <span data-i18n="navLibrary">书架</span></h1>
+    <h1><span class="page-ic" data-icon="library" aria-hidden="true"></span> <span data-i18n="navLibrary">书架</span></h1>
     <p class="stats" data-i18n="libraryHint">书存在这台设备的浏览器里，不上传。点一本书看详情和进度。</p>
     <input id="pdf-input" type="file" accept="application/pdf,.pdf" multiple hidden>
     <span class="shelf-tools">
@@ -88,7 +88,7 @@
   </section>
   <section class="import-bar-wrap">
     <button type="button" id="import-btn" class="import-bar">
-      <span aria-hidden="true">📥</span><span data-i18n="importPdf">导入 PDF</span>
+      <span class="ic" data-icon="import" aria-hidden="true"></span><span data-i18n="importPdf">导入 PDF</span>
       <span class="import-bar-hint" data-i18n="importHint">点击选择，或把文件拖进来</span>
     </button>
     <div id="import-progress" class="import-progress" hidden aria-live="polite">
@@ -105,7 +105,7 @@
   </section>
   <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的。导入第一本 PDF，进度、批注和笔记都会存在这里。</p>
-  <div class="empty-extra" data-for="book-empty"><p class="empty-tip" data-i18n="bookEmptyTip"></p><nav class="quick-row"><a href="#/mindmaps" data-i18n="quickToMaps"></a><a href="#/labs" data-i18n="quickToLabs"></a><a href="#/data" data-i18n="quickToData"></a></nav></div>
+  <div class="empty-extra" data-for="book-empty"><p class="empty-tip" data-i18n="bookEmptyTip"></p><nav class="quick-row"><a href="#/mindmaps"><span class="ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="quickToMaps"></span></a><a href="#/labs"><span class="ic" data-icon="flask" aria-hidden="true"></span><span data-i18n="quickToLabs"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
   <p id="book-no-match" class="empty" hidden data-i18n="bookNoMatch">没有匹配的书，换个关键词试试。</p>
 </main>
 
@@ -119,7 +119,7 @@
     <div class="reader-bar reader-bar-top">
       <a class="back reader-back" href="#/library" aria-label="返回书架" data-i18n-aria="backLibraryAria">‹</a>
       <h1 id="book-title">加载中…</h1>
-      <button id="toggle-search" type="button" class="reader-icon-btn" aria-label="书内搜索" data-i18n-aria="bookSearch">🔍</button>
+      <button id="toggle-search" type="button" class="reader-icon-btn" aria-label="书内搜索" data-i18n-aria="bookSearch"><span class="ic" data-icon="search" aria-hidden="true"></span></button>
       <button id="toggle-outline" type="button" class="reader-icon-btn" data-i18n="outline" aria-pressed="false">目录</button>
       <button id="toggle-notes" type="button" class="reader-icon-btn" data-i18n="notes" aria-pressed="false">笔记</button>
     </div>
@@ -134,7 +134,7 @@
   <div id="ocr-progress" class="ocr-progress" aria-live="polite" hidden></div>
   <section id="book-search" class="book-search" hidden aria-label="书内搜索" data-i18n-aria="bookSearch">
     <div class="book-search-row">
-      <input id="book-search-input" type="search" placeholder="🔍 搜索全书…" data-i18n-ph="bookSearchPh" autocomplete="off">
+      <input id="book-search-input" type="search" placeholder="搜索全书…" data-i18n-ph="bookSearchPh" autocomplete="off">
       <button id="book-search-go" type="button" class="primary-btn" data-i18n="search">搜索</button>
       <button id="book-search-close" type="button" class="reader-icon-btn" aria-label="关闭" data-i18n-aria="close">×</button>
     </div>
@@ -246,7 +246,7 @@
 
 <main id="mindmaps" class="page" hidden>
   <section class="library-head">
-    <h1><span aria-hidden="true">🧠</span> <span data-i18n="mindmapsTitle">思维导图</span></h1>
+    <h1><span class="page-ic" data-icon="mindmap" aria-hidden="true"></span> <span data-i18n="mindmapsTitle">思维导图</span></h1>
     <span class="head-actions">
       <button id="map-import" type="button" class="ghost-btn" data-i18n="importJson">导入 JSON</button>
       <button id="map-new" type="button" class="primary-btn" data-i18n="newMap">新建导图</button>
@@ -256,7 +256,7 @@
   <p class="stats" data-i18n="mapsHint">导图存在这台设备的浏览器里，不上传。点开编辑，Tab 加子节点，Enter 加同级。</p>
   <section id="map-grid" class="map-grid" aria-live="polite"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></section>
   <p id="map-empty" class="empty" hidden data-i18n="mapEmpty">还没有导图，新建一张开始梳理。</p>
-  <div class="empty-extra" data-for="map-empty"><p class="empty-tip" data-i18n="mapEmptyTip"></p><nav class="quick-row"><a href="#/library" data-i18n="quickToLibrary"></a><a href="#/labs" data-i18n="quickToLabs"></a><a href="#/data" data-i18n="quickToData"></a></nav></div>
+  <div class="empty-extra" data-for="map-empty"><p class="empty-tip" data-i18n="mapEmptyTip"></p><nav class="quick-row"><a href="#/library"><span class="ic" data-icon="library" aria-hidden="true"></span><span data-i18n="quickToLibrary"></span></a><a href="#/labs"><span class="ic" data-icon="flask" aria-hidden="true"></span><span data-i18n="quickToLabs"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
 </main>
 
 <main id="map-editor" class="map-editor" hidden>
@@ -298,7 +298,7 @@
 
 <main id="labs" class="page" hidden>
   <section class="library-head">
-    <h1><span aria-hidden="true">🧪</span> <span data-i18n="labsTitle">代码实验</span></h1>
+    <h1><span class="page-ic" data-icon="flask" aria-hidden="true"></span> <span data-i18n="labsTitle">代码实验</span></h1>
     <span class="shelf-tools">
       <input id="lab-search" type="search" placeholder="搜索实验…" data-i18n-ph="labSearchPh" aria-label="搜索实验" data-i18n-aria="labSearchAria" autocomplete="off" disabled>
     </span>
@@ -315,7 +315,7 @@
   <p class="stats" data-i18n="labsHint">代码在浏览器里直接运行，实验和运行记录存在这台设备本地，不上传。</p>
   <section id="lab-grid" class="map-grid" aria-live="polite"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></section>
   <p id="lab-empty" class="empty" hidden data-i18n="labEmpty">还没有实验，选个语言新建一个。</p>
-  <div class="empty-extra" data-for="lab-empty"><p class="empty-tip" data-i18n="labEmptyTip"></p><nav class="quick-row"><a href="#/library" data-i18n="quickToLibrary"></a><a href="#/mindmaps" data-i18n="quickToMaps"></a><a href="#/data" data-i18n="quickToData"></a></nav></div>
+  <div class="empty-extra" data-for="lab-empty"><p class="empty-tip" data-i18n="labEmptyTip"></p><nav class="quick-row"><a href="#/library"><span class="ic" data-icon="library" aria-hidden="true"></span><span data-i18n="quickToLibrary"></span></a><a href="#/mindmaps"><span class="ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="quickToMaps"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
   <p id="lab-no-match" class="empty" hidden data-i18n="labNoMatch">没有匹配的实验，换个关键词试试。</p>
   <p id="lab-error" class="empty" hidden></p>
 </main>
@@ -341,7 +341,7 @@
   </div>
   <div class="lab-layout">
     <section class="lab-code-col">
-      <div class="lab-code-head"><h2 data-i18n="codeTitle">代码</h2>
+      <div class="lab-code-head"><h2><span class="ic" data-icon="code" aria-hidden="true"></span><span data-i18n="codeTitle">代码</span></h2>
         <button id="lab-run" type="button" class="primary-btn lab-run-btn"><span id="lab-run-label">运行</span> <kbd>Ctrl+Enter</kbd></button>
       </div>
       <div class="lab-code-wrap" aria-label="代码编辑器" data-i18n-aria="codeEditorAria">
@@ -363,7 +363,7 @@
 </main>
 
 <main id="data" class="page" hidden>
-  <section class="library-head"><h1><span aria-hidden="true">💾</span> <span data-i18n="dataTitle">数据</span></h1></section>
+  <section class="library-head"><h1><span class="page-ic" data-icon="database" aria-hidden="true"></span> <span data-i18n="dataTitle">数据</span></h1></section>
   <p class="stats" data-i18n="dataHint">全部数据只在这台设备的这个浏览器里。换电脑或清浏览器前，先导出备份。</p>
   <section id="data-overview" class="data-overview"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></section>
   <section class="data-actions">
@@ -396,12 +396,13 @@
 </main>
 
 <nav class="tabbar" aria-label="主导航" data-i18n-aria="mainNav">
-  <a href="#/library" data-nav="library"><span class="tab-emoji" aria-hidden="true">📚</span><span data-i18n="navLibrary">书架</span></a>
-  <a href="#/mindmaps" data-nav="mindmap"><span class="tab-emoji" aria-hidden="true">🧠</span><span data-i18n="navMindmap">导图</span></a>
-  <a href="#/labs" data-nav="lab"><span class="tab-emoji" aria-hidden="true">🧪</span><span data-i18n="navLab">实验</span></a>
-  <a href="#/data" data-nav="data"><span class="tab-emoji" aria-hidden="true">💾</span><span data-i18n="navData">数据</span></a>
+  <a href="#/library" data-nav="library"><span class="tab-ic" data-icon="library" aria-hidden="true"></span><span data-i18n="navLibrary">书架</span></a>
+  <a href="#/mindmaps" data-nav="mindmap"><span class="tab-ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="navMindmap">导图</span></a>
+  <a href="#/labs" data-nav="lab"><span class="tab-ic" data-icon="flask" aria-hidden="true"></span><span data-i18n="navLab">实验</span></a>
+  <a href="#/data" data-nav="data"><span class="tab-ic" data-icon="database" aria-hidden="true"></span><span data-i18n="navData">数据</span></a>
 </nav>
 <footer class="footer"><span data-i18n="footerText">LiveBook · 纯静态工作台，内容来自仓库 </span><code>docs/</code></footer>
+<script src="./icons.js" defer></script>
 <script src="./i18n.js" defer></script>
 <script src="./app.js" defer></script>
 <script src="./library.js" defer></script>

@@ -1819,7 +1819,7 @@ body.reading .lb-toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
   display: grid; place-items: center; align-content: center; gap: 10px;
   border-radius: 16px; font-size: 14.5px;
 }
-#book-empty::before { content: "📚"; font-size: 34px; line-height: 1; }
+#book-empty::before { font-size: 34px; line-height: 1; }
 #book-no-match { min-height: 120px; }
 #library { padding-bottom: 36px; }
 /* 深色：空状态/导入条边框与文字对比提升，不再糊成一片 */
@@ -2066,8 +2066,6 @@ body.lb-dialog-open { overflow: hidden; }
 #map-empty::before, #lab-empty::before {
   display: block; font-size: 34px; line-height: 1; margin-bottom: 8px;
 }
-#map-empty::before { content: "🧠"; }
-#lab-empty::before { content: "🧪"; }
 /* 删除按钮：红字加深加粗带浅红边，深浅都一眼可辨 */
 .mini.danger { color: #b91c1c; border-color: #e7a8a8; font-weight: 650; background: #fdf2f2; }
 .mini.danger:hover { color: #991b1b; border-color: #dc2626; background: #fee2e2; }
@@ -2140,7 +2138,7 @@ body.lb-dialog-open { overflow: hidden; }
 #map-editor .reader-toolbar .back:hover, #lab-editor .back:hover { background: var(--surface-2); text-decoration: none; }
 /* 标题可点重命名：指针 + 铅笔提示 */
 #map-title, #lab-title { cursor: pointer; }
-#map-title::after, #lab-title::after { content: " ✏️"; font-size: 12px; opacity: .55; }
+#map-title::after, #lab-title::after { font-size: 12px; opacity: .55; }
 /* 缩放控件收拢：紧凑一组与底部操作条同高对齐，按钮放大好点 */
 .map-zoom { padding: 4px; gap: 2px; bottom: 16px; border-radius: 13px; }
 .map-zoom button { min-width: 38px; min-height: 36px; padding: 0 10px; font-size: 16px; font-weight: 650; }
@@ -2217,9 +2215,6 @@ body.lb-dialog-open { overflow: hidden; }
    第二十五批：空状态去重与垂直分布、导图卡铺开、存储可见、淡入收短
    ============================================================ */
 /* 页眉与空状态不再同 emoji：空状态换相关但不同的呈现，图标进虚线圆 */
-#book-empty::before { content: "📖"; }
-#map-empty::before { content: "🌿"; }
-#lab-empty::before { content: "⚗️"; }
 #book-empty::before, #map-empty::before, #lab-empty::before {
   display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 4px;
   font-size: 30px; border: 1.5px dashed var(--border); border-radius: 50%;
@@ -2276,7 +2271,7 @@ body.lb-dialog-open { overflow: hidden; }
    ============================================================ */
 /* 标题铅笔：进小药丸底座，深色不再半透明糊掉 */
 #map-title::after, #lab-title::after {
-  content: "✏️"; display: inline-grid; place-items: center;
+  display: inline-grid; place-items: center;
   width: 24px; height: 24px; margin-left: 8px; vertical-align: 2px;
   font-size: 12px; opacity: 1; border-radius: 8px;
   background: var(--surface-2); border: 1px solid var(--border);
@@ -2347,3 +2342,48 @@ body.lb-dialog-open { overflow: hidden; }
 .map-thumb { align-self: stretch; }
 /* 存储进度 0% 最小可见端点 */
 .storage-track > span { min-width: 10px; }
+
+/* ============================================================
+   第二十八批：全站 SVG 线性图标（替代 emoji 图标）
+   ============================================================ */
+.ic, .tab-ic, .page-ic { display: inline-grid; place-items: center; flex: none; }
+.ic-svg { width: 1.18em; height: 1.18em; flex: none; vertical-align: -0.22em; }
+.page-ic .ic-svg { width: 22px; height: 22px; }
+.library-head h1 > .page-ic, .intro h1 > .page-ic { color: var(--accent); }
+.tab-ic .ic-svg { width: 23px; height: 23px; }
+.tabbar a .tab-ic { opacity: .72; transition: opacity .15s, transform .15s; }
+.tabbar a.active .tab-ic { opacity: 1; transform: translateY(-1px); }
+.import-bar .ic-svg { width: 20px; height: 20px; }
+.reader-icon-btn .ic-svg { width: 19px; height: 19px; vertical-align: middle; }
+.quick-row a { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.quick-row .ic-svg { width: 17px; height: 17px; color: var(--accent); }
+.lab-code-head h2 { display: inline-flex; align-items: center; gap: 8px; }
+.lab-code-head h2 .ic-svg { width: 19px; height: 19px; color: var(--accent); }
+.detail-meta-row dt { display: inline-flex; align-items: center; gap: 7px; }
+.detail-meta-row dt .ic-svg { width: 16px; height: 16px; color: var(--muted); }
+.detail-actions .primary-btn, .detail-actions .ghost-btn,
+.detail-edit-toggle, .detail-ocr-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.detail-actions .ic-svg, .detail-edit-toggle .ic-svg, .detail-ocr-btn .ic-svg { width: 17px; height: 17px; }
+.detail-close .ic-svg { width: 18px; height: 18px; vertical-align: middle; }
+.map-card-stats > span { display: inline-flex; align-items: center; gap: 6px; }
+.map-card-stats .ic-svg { width: 15px; height: 15px; color: var(--muted); }
+.lb-toast { display: flex; align-items: center; gap: 9px; }
+.lb-toast .ic-svg { width: 18px; height: 18px; flex: none; }
+/* 空状态图标：线性 SVG 进虚线圆，深浅两色 */
+#book-empty::before, #map-empty::before, #lab-empty::before {
+  content: ""; background-repeat: no-repeat; background-position: center; background-size: 30px 30px;
+}
+#book-empty::before { background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2352525b%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%206.2C10%204.6%207.4%204%204%204v14.2c3.4%200%206%20.6%208%202.2%202-1.6%204.6-2.2%208-2.2V4c-3.4%200-6%20.6-8%202.2z%22%2F%3E%3Cpath%20d%3D%22M12%206.2v14.2%22%2F%3E%3C%2Fsvg%3E"); }
+#map-empty::before { background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2352525b%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%222.8%22%20y%3D%229.3%22%20width%3D%226.4%22%20height%3D%225.4%22%20rx%3D%221.8%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%224.8%22%20r%3D%222.3%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%2212%22%20r%3D%222.3%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%2219.2%22%20r%3D%222.3%22%2F%3E%3Cpath%20d%3D%22M9.2%2012h3.3M12.5%204.8v14.4M12.5%204.8h3.2M12.5%2012h3.2M12.5%2019.2h3.2%22%2F%3E%3C%2Fsvg%3E"); }
+#lab-empty::before { background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2352525b%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9.5%203h5M10.5%203v5.2L5%2018.2A2.1%202.1%200%200%200%206.9%2021h10.2a2.1%202.1%200%200%200%201.9-2.8L13.5%208.2V3%22%2F%3E%3Cpath%20d%3D%22M7.6%2014.5h8.8%22%2F%3E%3C%2Fsvg%3E"); }
+[data-theme="dark"] #book-empty::before { background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23d4d4d8%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%206.2C10%204.6%207.4%204%204%204v14.2c3.4%200%206%20.6%208%202.2%202-1.6%204.6-2.2%208-2.2V4c-3.4%200-6%20.6-8%202.2z%22%2F%3E%3Cpath%20d%3D%22M12%206.2v14.2%22%2F%3E%3C%2Fsvg%3E"); }
+[data-theme="dark"] #map-empty::before { background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23d4d4d8%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%222.8%22%20y%3D%229.3%22%20width%3D%226.4%22%20height%3D%225.4%22%20rx%3D%221.8%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%224.8%22%20r%3D%222.3%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%2212%22%20r%3D%222.3%22%2F%3E%3Ccircle%20cx%3D%2218%22%20cy%3D%2219.2%22%20r%3D%222.3%22%2F%3E%3Cpath%20d%3D%22M9.2%2012h3.3M12.5%204.8v14.4M12.5%204.8h3.2M12.5%2012h3.2M12.5%2019.2h3.2%22%2F%3E%3C%2Fsvg%3E"); }
+[data-theme="dark"] #lab-empty::before { background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23d4d4d8%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9.5%203h5M10.5%203v5.2L5%2018.2A2.1%202.1%200%200%200%206.9%2021h10.2a2.1%202.1%200%200%200%201.9-2.8L13.5%208.2V3%22%2F%3E%3Cpath%20d%3D%22M7.6%2014.5h8.8%22%2F%3E%3C%2Fsvg%3E"); }
+/* 标题重命名铅笔：线性 SVG 小药丸 */
+#map-title::after, #lab-title::after {
+  content: ""; background-repeat: no-repeat; background-position: center; background-size: 13px 13px;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2352525b%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M16.8%204.2a2.1%202.1%200%200%201%203%203L8.5%2018.5%204%2020l1.5-4.5L16.8%204.2z%22%2F%3E%3C%2Fsvg%3E"); filter: none;
+}
+[data-theme="dark"] #map-title::after, [data-theme="dark"] #lab-title::after {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23d4d4d8%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M16.8%204.2a2.1%202.1%200%200%201%203%203L8.5%2018.5%204%2020l1.5-4.5L16.8%204.2z%22%2F%3E%3C%2Fsvg%3E"); filter: none;
+}

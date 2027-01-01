@@ -171,6 +171,7 @@ if (typeof document !== "undefined") (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const ic = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
 
   const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
   const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
@@ -252,7 +253,7 @@ if (typeof document !== "undefined") (() => {
       <article class="map-card has-thumb">
         <a class="map-card-main" href="#/mindmap/${m.id}">${thumb}<span class="map-card-text">
           <span class="map-card-title">${esc(m.title)}</span>
-          <span class="map-card-stats"><span>🧩 ${esc(t("nodeCount", C.count(m.root)))}</span><span>🌿 ${esc(t("branchCount", (m.root && m.root.children || []).length))}</span><span>🕐 ${esc(t("updatedShort", fmtDate(m.updatedAt)))}</span>${m.bookTitle ? `<span>📖 ${esc(quoteBook(m.bookTitle))}</span>` : ""}</span>
+          <span class="map-card-stats"><span>${ic("nodes")} ${esc(t("nodeCount", C.count(m.root)))}</span><span>${ic("branch")} ${esc(t("branchCount", (m.root && m.root.children || []).length))}</span><span>${ic("clock")} ${esc(t("updatedShort", fmtDate(m.updatedAt)))}</span>${m.bookTitle ? `<span>${ic("bookOpen")} ${esc(quoteBook(m.bookTitle))}</span>` : ""}</span>
         </span></a>
         <div class="map-card-actions">
           <button type="button" class="mini" data-rename="${m.id}">${t("rename")}</button>

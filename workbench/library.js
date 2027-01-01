@@ -714,6 +714,7 @@ const LB = typeof document !== "undefined" ? (() => {
   const fmtSize = C.fmtSize;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const ic = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
 
   const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
   const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
@@ -1054,7 +1055,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const prevForm = $("#book-detail-card").querySelector("[data-detail-edit-form]:not([hidden])");
     const editing = prevForm ? { isbn: prevForm.isbn.value, publisher: prevForm.publisher.value } : null;
     $("#book-detail-card").innerHTML = `
-      <button type="button" class="detail-close" data-detail-close aria-label="${t("close")}">×</button>
+      <button type="button" class="detail-close" data-detail-close aria-label="${t("close")}">${ic("x")}</button>
       <div class="detail-cover">${detailCoverHtml(book, title)}</div>
       <div class="detail-head">
         <h2 id="detail-title">${esc(title)}</h2>
@@ -1069,19 +1070,19 @@ const LB = typeof document !== "undefined" ? (() => {
       </div>
       <div class="detail-meta-wrap">
         <dl class="detail-meta">
-          ${row("📄 " + t("detailPages"), info.pages + " " + t("pages"))}
-          ${row("💾 " + t("detailSize"), fmtSize(info.size))}
-          ${row("🗓️ " + t("detailAdded"), fmtDateTime(info.addedAt))}
-          ${row("🕐 " + t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
-          ${row("🔢 " + t("detailIsbn"), metaValue(info.isbn))}
-          ${row("🏢 " + t("detailPublisher"), metaValue(info.publisher))}
-          ${row("🖍️ " + t("annotations"), annoText)}
-          ${row("📝 " + t("notes"), noteText)}
+          ${row(ic("file") + t("detailPages"), info.pages + " " + t("pages"))}
+          ${row(ic("drive") + t("detailSize"), fmtSize(info.size))}
+          ${row(ic("calendar") + t("detailAdded"), fmtDateTime(info.addedAt))}
+          ${row(ic("clock") + t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
+          ${row(ic("barcode") + t("detailIsbn"), metaValue(info.isbn))}
+          ${row(ic("building") + t("detailPublisher"), metaValue(info.publisher))}
+          ${row(ic("highlighter") + t("annotations"), annoText)}
+          ${row(ic("note") + t("notes"), noteText)}
         </dl>
         <span class="detail-meta-actions">
-          <button type="button" class="detail-edit-toggle" data-detail-edit>${t("editMeta")}</button>
+          <button type="button" class="detail-edit-toggle" data-detail-edit>${ic("pencil")} ${t("editMeta")}</button>
           ${(!info.isbn || !info.publisher) ? `<button type="button" class="detail-ocr-btn" data-detail-ocr
-            ${detail.ocrRunning || extracting ? "disabled" : ""}>${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>` : ""}
+            ${detail.ocrRunning || extracting ? "disabled" : ""}>${ic("scan")} ${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>` : ""}
         </span>
         ${(!info.isbn || !info.publisher) ? `<p class="detail-ocr-hint">${t("metaOcrHint")}</p>` : ""}
         <form class="detail-edit" data-detail-edit-form hidden>
@@ -1097,10 +1098,10 @@ const LB = typeof document !== "undefined" ? (() => {
       </div>
       <div class="detail-actions">
         <a class="primary-btn detail-read" href="#/book/${book.id}" data-detail-read>
-          📖 ${info.started ? t("continueReading") : t("startReading")}</a>
-        <button type="button" class="ghost-btn" data-detail-export>📤 ${t("exportAnnotatedPdf")}</button>
-        <button type="button" class="ghost-btn" data-detail-rename>✏️ ${t("rename")}</button>
-        <button type="button" class="ghost-btn detail-delete" data-detail-delete>🗑️ ${t("delete")}</button>
+          ${ic("bookOpen")} ${info.started ? t("continueReading") : t("startReading")}</a>
+        <button type="button" class="ghost-btn" data-detail-export>${ic("export")} ${t("exportAnnotatedPdf")}</button>
+        <button type="button" class="ghost-btn" data-detail-rename>${ic("pencil")} ${t("rename")}</button>
+        <button type="button" class="ghost-btn detail-delete" data-detail-delete>${ic("trash")} ${t("delete")}</button>
         <p class="detail-status" data-detail-status aria-live="polite">${esc(detail.statusMsg || "")}</p>
       </div>`;
     bindBookDetail();
