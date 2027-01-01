@@ -5,13 +5,49 @@ const DocCore = (() => {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function inline(s) {
-    /* 先把行内代码摘出来占位，代码里的 ** / * / [] 不参与粗体等解析 */
-    const codes = [];
-    const stripped = String(s).replace(/\u0000/g, "").replace(/`([^`]+)`/g, (m, code) => {
-      codes.push(code);
-      return "\u0000" + (codes.length - 1) + "\u0000";
-    });
+  /* 双链目标解析（模仿 Obsidian）：[[书名]] / [[导图:名]] / [[实验:名]] /
+     [[书名#第12页]] / [[目标|别名]]。kind 为空时按书>导图>实验顺序找。 */
+  function parseWikiTarget(raw) {
+    let target = String(raw || "").trim();
+    let kind = null;
+    const km = target.match(/^(书|书籍|book|导图|思维导图|map|mindmap|实验|lab)\s*[:：]\s*(.+)$/i);
+    if (km) {
+      const k = km[1].toLowerCase();
+      kind = (k === "书" || k === "书籍" || k === "book") ? "book"
+        : (k === "实验" || k === "lab") ? "lab" : "map";
+      target = km[2].trim();
+    }
+    let page = null;
+    const pm = target.match(/^(.*?)\s*#\s*(?:第\s*)?(\d+)\s*(?:页)?$/);
+    if (pm && pm[1].trim()) { target = pm[1].trim(); page = Math.max(1, parseInt(pm[2], 10)); }
+    return { kind, title: target, page };
+  }
+  const wikiNorm = (v) => String(v || "").trim().replace(/\.pdf$/i, "").toLowerCase();
+  function resolveWiki(raw, targets) {
+    const { kind, title, page } = parseWikiTarget(raw);
+    if (!title) return null;
+    const order = { book: 0, map: 1, lab: 2 };
+    const hit = (targets || [])
+      .filter((x) => x && x.href && (!kind || x.kind === kind) && wikiNorm(x.title) === wikiNorm(title))
+      .sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9))[0];
+    if (!hit) return null;
+    if (page && hit.kind === "book")
+      return hit.href + (hit.href.includes("?") ? "&" : "?") + "page=" + page;
+    return hit.href;
+  }
+  function inline(s, opts) {
+    opts = opts || {};
+    /* 先把行内代码与双链摘出来占位，代码里的 ** / [[]] 不参与解析 */
+    const codes = [], wikis = [];
+    const stripped = String(s).replace(/[\u0000\u0001]/g, "")
+      .replace(/`([^`]+)`/g, (m, code) => {
+        codes.push(code);
+        return "\u0000" + (codes.length - 1) + "\u0000";
+      })
+      .replace(/\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/g, (m, target, alias) => {
+        wikis.push({ target: target.trim(), alias: (alias || "").trim() });
+        return "\u0001" + (wikis.length - 1) + "\u0001";
+      });
     return esc(stripped)
       .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img alt="$1" src="$2">')
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, href) =>
@@ -21,6 +57,14 @@ const DocCore = (() => {
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
       .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+      .replace(/\u0001(\d+)\u0001/g, (m, n) => {
+        const w = wikis[Number(n)];
+        const label = esc(w.alias || w.target);
+        const href = opts.wiki ? opts.wiki(w.target) : null;
+        return href
+          ? `<a class="wiki-link" href="${esc(href)}">${label}</a>`
+          : `<span class="wiki-link is-missing" title="${esc(opts.wikiMissing || "")}">${label}</span>`;
+      })
       .replace(/\u0000(\d+)\u0000/g, (m, n) => "<code>" + esc(codes[Number(n)]) + "</code>");
   }
 
@@ -49,7 +93,7 @@ const DocCore = (() => {
         const id = "h-" + ctx.nextId++;
         if (ctx.depth === 0 && (level === 2 || level === 3))
           ctx.toc.push({ id, level, text: text.replace(/[*`]/g, "") });
-        html.push(`<h${level} id="${id}">${inline(text)}</h${level}>`);
+        html.push(`<h${level} id="${id}">${inline(text, opts)}</h${level}>`);
         i++;
       } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
         html.push("<hr>"); i++;
@@ -58,9 +102,9 @@ const DocCore = (() => {
         i += 2;
         const rows = [];
         while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
-        html.push("<table><thead><tr>" + head.map((c) => `<th>${inline(c)}</th>`).join("") +
+        html.push("<table><thead><tr>" + head.map((c) => `<th>${inline(c, opts)}</th>`).join("") +
           "</tr></thead><tbody>" +
-          rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") +
+          rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(c, opts)}</td>`).join("") + "</tr>").join("") +
           "</tbody></table>");
       } else if (/^\s*>\s?/.test(line)) {
         const buf = [];
@@ -81,14 +125,14 @@ const DocCore = (() => {
           i++;
         }
         const tag = ordered ? "ol" : "ul";
-        html.push(`<${tag}>` + items.map((t) => `<li>${inline(t)}</li>`).join("") + `</${tag}>`);
+        html.push(`<${tag}>` + items.map((t) => `<li>${inline(t, opts)}</li>`).join("") + `</${tag}>`);
       } else if (!line.trim()) {
         i++;
       } else {
         const buf = [line.trim()];
         i++;
         while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*>|\s*([-*+]|\d+[.)])\s)/.test(lines[i])) buf.push(lines[i++].trim());
-        html.push(`<p>${inline(buf.join(" "))}</p>`);
+        html.push(`<p>${inline(buf.join(" "), opts)}</p>`);
       }
     }
     return { html: html.join("\n"), toc: ctx.toc };
@@ -164,13 +208,20 @@ const DocCore = (() => {
     const q = String(query || "").trim().toLowerCase();
     if (!q) return [];
     limit = limit || 6;
+    /* #标签 语法（模仿 Obsidian）：按批注标签精确/前缀找，正文含 #标签 的排后 */
+    const tagQ = q.startsWith("#") && q.length > 1 ? q.slice(1).trim() : "";
     return Object.entries(sources || {}).map(([key, items]) => {
       const scored = [];
       for (const it of items || []) {
         const title = String(it.title || "");
         const text = String(it.text || "");
-        if (title.toLowerCase().includes(q)) scored.push({ ...it, rank: 0 });
-        else if (text.toLowerCase().includes(q)) scored.push({ ...it, rank: 1 });
+        const tags = (it.tags || []).map((x) => String(x).toLowerCase());
+        if (tagQ) {
+          if (tags.some((x) => x === tagQ)) scored.push({ ...it, rank: 0 });
+          else if (tags.some((x) => x.startsWith(tagQ) || x.includes(tagQ))) scored.push({ ...it, rank: 1 });
+          else if (text.toLowerCase().includes("#" + tagQ)) scored.push({ ...it, rank: 2 });
+        } else if (title.toLowerCase().includes(q)) scored.push({ ...it, rank: 0 });
+        else if (text.toLowerCase().includes(q) || tags.some((x) => x.includes(q))) scored.push({ ...it, rank: 1 });
       }
       scored.sort((a, b) => a.rank - b.rank);
       return { key, items: scored.slice(0, limit) };
@@ -190,7 +241,7 @@ const DocCore = (() => {
   function routeReady(hash, avail) {
     return !!(avail && avail[routeModule(hash)]);
   }
-  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind, routeModule, routeReady, globalSearchGroups };
+  return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind, routeModule, routeReady, globalSearchGroups, parseWikiTarget, resolveWiki };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
 /* ---------- 站内弹窗：替代原生 confirm/alert/prompt ----------
@@ -318,7 +369,8 @@ $("#theme").addEventListener("click", () => {
   syncThemePressed();
 });
 
-window.LiveBookRenderMarkdown = (md) => renderMarkdown(md, { copyLabel: t("copy") });
+window.LiveBookRenderMarkdown = (md, opts) => renderMarkdown(md, { copyLabel: t("copy"), ...(opts || {}) });
+window.LiveBookWiki = { parseWikiTarget: DocCore.parseWikiTarget, resolveWiki: DocCore.resolveWiki };
 
 /* 代码块复制按钮（文档与笔记预览共用，事件委托） */
 document.addEventListener("click", async (e) => {
@@ -465,8 +517,16 @@ async function route(attempt) {
   if (labMatch) { window.LiveBookLab?.show("editor", decodeURIComponent(labMatch[1])); return; }
   const mapMatch = location.hash.match(/^#\/mindmap\/(.+)$/);
   if (mapMatch) { window.LiveBookMindmap?.show("editor", decodeURIComponent(mapMatch[1])); return; }
-  const bookMatch = location.hash.match(/^#\/book\/(.+)$/);
-  if (bookMatch) { window.LiveBookLibrary?.show("book", decodeURIComponent(bookMatch[1])); return; }
+  const bookMatch = location.hash.match(/^#\/book\/([^?]+)(?:\?(.+))?$/);
+  if (bookMatch) {
+    const params = new URLSearchParams(bookMatch[2] || "");
+    window.LiveBookLibrary?.show("book", decodeURIComponent(bookMatch[1]), {
+      page: Math.max(0, parseInt(params.get("page") || "0", 10) || 0),
+      anno: params.get("anno") || "",
+      note: params.get("note") === "1",
+    });
+    return;
+  }
   const match = location.hash.match(/^#\/doc\/(.+)$/);
   if (!match) {
     currentDocPath = null;
@@ -567,6 +627,8 @@ $("#toc-toggle").addEventListener("click", () => {
 const GROUP_META = {
   docs: { label: "searchGroupDocs", icon: "folder" },
   books: { label: "searchGroupBooks", icon: "library" },
+  annotations: { label: "searchGroupAnnotations", icon: "highlighter" },
+  notes: { label: "searchGroupNotes", icon: "note" },
   maps: { label: "searchGroupMaps", icon: "mindmap" },
   labs: { label: "searchGroupLabs", icon: "flask" },
 };
@@ -597,11 +659,41 @@ const mapNodeTexts = (root) => {
 let localCache = null, localCacheAt = 0;
 async function globalSources() {
   if (!localCache || Date.now() - localCacheAt > 5000) {
-    const [books, maps, labs] = await Promise.all([
+    const [books, annotations, notes, maps, labs] = await Promise.all([
       readStore("livebook-library", "books"),
+      readStore("livebook-library", "annotations"),
+      readStore("livebook-library", "notes"),
       readStore("livebook-mindmaps", "maps"),
       readStore("livebook-labs", "labs"),
     ]);
+    const bookTitleOf = new Map(books.map((b) => [b.id,
+      String(b.title || String(b.fileName || "").replace(/\.pdf$/i, "") || t("untitledBook"))]));
+    /* 跨页批注同组只出一条（首段代表），与批注卡片流一致 */
+    const seenAnno = new Set();
+    const annoItems = [...annotations]
+      .sort((a, b) => (a.page || 0) - (b.page || 0) || (a.createdAt || 0) - (b.createdAt || 0))
+      .filter((a) => { const k = a.groupId || a.id; if (seenAnno.has(k)) return false; seenAnno.add(k); return true; })
+      .map((a) => {
+        const tags = Array.isArray(a.tags) ? a.tags.map(String) : [];
+        const quote = String(a.quote || a.text || a.comment || "").trim();
+        return {
+          title: quote || t("annotations"),
+          sub: [bookTitleOf.get(a.bookId), t("annoPage", a.page || 1),
+            tags.map((x) => "#" + x).join(" ")].filter(Boolean).join(" · "),
+          text: [quote, a.comment, tags.map((x) => "#" + x).join(" ")].filter(Boolean).join(" "),
+          tags,
+          href: "#/book/" + encodeURIComponent(a.bookId) + "?page=" + (a.page || 1) +
+            "&anno=" + encodeURIComponent(a.id),
+        };
+      });
+    const noteItems = notes
+      .filter((n) => String(n.text || "").trim())
+      .map((n) => ({
+        title: bookTitleOf.get(n.bookId) || t("notes"),
+        sub: String(n.text).replace(/\s+/g, " ").trim().slice(0, 80),
+        text: String(n.text),
+        href: "#/book/" + encodeURIComponent(n.bookId) + "?note=1",
+      }));
     localCache = {
       books: books.map((b) => ({
         title: String(b.title || String(b.fileName || "").replace(/\.pdf$/i, "") || t("untitledBook")),
@@ -609,6 +701,8 @@ async function globalSources() {
         text: [b.author, b.publisher, b.isbn, b.fileName].filter(Boolean).join(" "),
         href: "#/book/" + encodeURIComponent(b.id),
       })),
+      annotations: annoItems,
+      notes: noteItems,
       maps: maps.map((m) => ({
         title: String(m.title || ""),
         sub: mapNodeTexts(m.root).slice(0, 4).join(" · "),

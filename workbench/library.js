@@ -269,6 +269,38 @@ const LibraryCore = (() => {
       return block;
     }).join("\n\n");
   }
+  /* 整本批注生成导图（模仿 MarginNote 笔记与导图联动）：根=书名，
+     一级按页码分组，引文为节点，评论/标签为子节点；节点带可选
+     src 来源（bookId/page/annoId）供导图里点页码回原文，旧导图无此字段不受影响 */
+  function annotationsToMindmap(title, list, labels, bookId, idFn) {
+    const L = Object.assign({ page: (n) => `第 ${n} 页` }, labels || {});
+    let seq = 0;
+    const nid = idFn || (() => Date.now().toString(36) + (seq++).toString(36) +
+      Math.random().toString(36).slice(2, 7));
+    const node = (text, src, children) => {
+      const n = { id: nid(), text: String(text || "").slice(0, 500), collapsed: false, children: children || [] };
+      if (src) n.src = src;
+      return n;
+    };
+    const root = node(title, bookId ? { bookId } : null, []);
+    let pageNode = null, lastPage = null;
+    for (const a of sortAnnotations(list)) {
+      if (a.page !== lastPage) {
+        lastPage = a.page;
+        pageNode = node(L.page(a.page), bookId ? { bookId, page: a.page } : null, []);
+        root.children.push(pageNode);
+      }
+      const quote = String(a.quote || a.text || a.comment || "").trim();
+      const kids = [];
+      const comment = String(a.comment || "").trim();
+      if (comment && comment !== quote) kids.push(node(comment));
+      const tags = annoTags(a);
+      if (tags.length) kids.push(node(tags.map((x) => "#" + x).join(" ")));
+      pageNode.children.push(node(quote,
+        bookId ? { bookId, page: a.page, annoId: a.id } : null, kids));
+    }
+    return root;
+  }
   /* 批注筛选：query 搜引文/评论/标签/页码，color/kind/tag 为 all/空时不过滤 */
   function filterAnnotations(list, filter) {
     const f = filter || {};
@@ -967,7 +999,7 @@ const LibraryCore = (() => {
     pink: { label: "粉", css: "rgba(255,138,188,.34)", solid: "#e5498a", rgb: [1, 0.54, 0.74] },
     blue: { label: "蓝", css: "rgba(110,190,255,.34)", solid: "#1f8ae0", rgb: [0.43, 0.75, 1] },
   };
-  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, sliderPreview, chapterTicks, snapZoom, readDateKey, normalizeReadStats, addReadSeconds, todayReadSec, readDurationParts, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
+  return { pickTitle, progressInfo, isFinished, pickContinueBook, normalizeBookmarks, toggleBookmark, normalizeReaderSettings, brightnessOverlay, fitScale, scaleToPercent, sliderPreview, chapterTicks, snapZoom, readDateKey, normalizeReadStats, addReadSeconds, todayReadSec, readDurationParts, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, parseTags, annoTags, collectTags, dedupeAnnotations, sortAnnotations, normalizeHlColor, annotationsToMarkdown, annotationsToText, annotationsToMindmap, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, coverHue, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -2121,7 +2153,7 @@ const LB = typeof document !== "undefined" ? (() => {
   }
 
   let openBookSeq = 0;
-  async function openBook(id) {
+  async function openBook(id, target) {
     const seq = ++openBookSeq;
     const book = await get("books", id);
     const fileRec = await get("files", id);
@@ -2138,7 +2170,9 @@ const LB = typeof document !== "undefined" ? (() => {
     if (seq !== openBookSeq) { await doc.destroy().catch(() => {}); return; }
     const baseVp = (await doc.getPage(1)).getViewport({ scale: 1 });
     if (seq !== openBookSeq) { await doc.destroy().catch(() => {}); return; }
-    cur = { book, doc, page: Math.min(book.progressPage || 1, doc.numPages),
+    const targetPage = target && target.page
+      ? Math.max(1, Math.min(target.page, doc.numPages)) : 0;
+    cur = { book, doc, page: targetPage || Math.min(book.progressPage || 1, doc.numPages),
       scale: 1.4, mode: "width", rendering: false, pending: false, annotations: [], hasText: true,
       baseW: baseVp.width, baseH: baseVp.height,
       readMode: localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single",
@@ -2154,6 +2188,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const slider = $("#page-slider");
     slider.max = doc.numPages; slider.value = cur.page;
     book.lastReadAt = Date.now();
+    if (targetPage) book.progressPage = targetPage; /* 深链跳页即新的阅读位置 */
     await put("books", book);
     if (seq !== openBookSeq) return;
     cur.annotations = await annotationsOf(book.id);
@@ -2172,6 +2207,15 @@ const LB = typeof document !== "undefined" ? (() => {
     renderAnnotationList();
     renderChapterTicks();
     startReadTimer();
+    /* 深链定位：批注闪烁（导图节点/全局搜索回原文），或打开笔记预览（双链/搜索笔记） */
+    if (target && target.anno) {
+      renderHighlights(target.anno);
+      setTimeout(() => renderHighlights(), 2200);
+    }
+    if (target && target.note) {
+      setPanel("notes", true);
+      document.querySelector('[data-note-tab="preview"]')?.click();
+    }
   }
 
   async function renderOutline() {
@@ -2957,9 +3001,10 @@ const LB = typeof document !== "undefined" ? (() => {
           renderAnnotationList();
         }));
     }
-    const exportBtn = $("#anno-export-md"), copyBtn = $("#anno-copy-all");
+    const exportBtn = $("#anno-export-md"), copyBtn = $("#anno-copy-all"), mapBtn = $("#anno-to-map");
     if (exportBtn) exportBtn.disabled = !deduped.length;
     if (copyBtn) copyBtn.disabled = !deduped.length;
+    if (mapBtn) mapBtn.disabled = !deduped.length;
   }
   function renderAnnotationList() {
     if (!cur) return;
@@ -3061,6 +3106,49 @@ const LB = typeof document !== "undefined" ? (() => {
         C.annotationsToText(cur.annotations, { page: (n) => t("annoPage", n) }));
       showToast(t("annoCopiedAll", items.length));
     } catch (e) { showToastMsg(t("copyFailed", e.message)); }
+  }
+  /* 整本批注一键生成导图并直达编辑页（MarginNote 式联动）。
+     导图库与 mindmap.js 同一 IndexedDB；库还不存在时按同结构创建。 */
+  async function putMindmapRecord(map) {
+    const d = await new Promise((res, rej) => {
+      const req = indexedDB.open("livebook-mindmaps", 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("maps")) db.createObjectStore("maps", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("versions")) {
+          const v = db.createObjectStore("versions", { keyPath: "id" });
+          v.createIndex("mapId", "mapId");
+        }
+      };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    try {
+      await new Promise((res, rej) => {
+        const tx = d.transaction("maps", "readwrite");
+        tx.objectStore("maps").put(map);
+        tx.oncomplete = res;
+        tx.onerror = () => rej(tx.error);
+      });
+    } finally { d.close(); }
+  }
+  async function annotationsToMap() {
+    if (!cur) return;
+    const items = C.dedupeAnnotations(cur.annotations);
+    if (!items.length) { showToast(t("noAnnotations")); return; }
+    const title = displayTitle(cur.book);
+    const map = {
+      id: uid(), title: title + " · " + t("annoMapSuffix"),
+      bookId: cur.book.id, bookTitle: title,
+      root: C.annotationsToMindmap(title, cur.annotations,
+        { page: (n) => t("annoPage", n) }, cur.book.id),
+      createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    try {
+      await putMindmapRecord(map);
+      showToast(t("annoMapCreated", items.length));
+      location.hash = "#/mindmap/" + encodeURIComponent(map.id);
+    } catch (e) { showToastMsg(t("saveFailed", e.message)); }
   }
   function markCurrentAnnotations() {
     if (!cur) return;
@@ -3313,17 +3401,73 @@ const LB = typeof document !== "undefined" ? (() => {
 
   /* ---------- 笔记 ---------- */
   let noteTimer = null;
+  /* 双链目标表（模仿 Obsidian）：书/导图/实验标题 -> 深链。
+     导图与实验库只读、不创建；打开笔记时刷新，预览即时解析。 */
+  let wikiTargets = [];
+  async function readOtherStore(dbName, store) {
+    try {
+      const names = (await indexedDB.databases()).map((d) => d.name);
+      if (!names.includes(dbName)) return [];
+      return await new Promise((res) => {
+        const req = indexedDB.open(dbName);
+        req.onsuccess = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains(store)) { d.close(); return res([]); }
+          const q = d.transaction(store).objectStore(store).getAll();
+          q.onsuccess = () => { d.close(); res(q.result || []); };
+          q.onerror = () => { d.close(); res([]); };
+        };
+        req.onerror = () => res([]);
+      });
+    } catch (_) { return []; }
+  }
+  async function refreshWikiTargets() {
+    const [books, maps, labs] = await Promise.all([
+      getAll("books").catch(() => []),
+      readOtherStore("livebook-mindmaps", "maps"),
+      readOtherStore("livebook-labs", "labs"),
+    ]);
+    wikiTargets = [
+      ...books.map((b) => ({ kind: "book", title: displayTitle(b),
+        href: "#/book/" + encodeURIComponent(b.id) })),
+      ...maps.map((m) => ({ kind: "map", title: String(m.title || ""),
+        href: "#/mindmap/" + encodeURIComponent(m.id) })),
+      ...labs.map((l) => ({ kind: "lab", title: String(l.title || ""),
+        href: "#/lab/" + encodeURIComponent(l.id) })),
+    ];
+    renderNotePreview();
+  }
   async function loadNote() {
     const rec = await get("notes", cur.book.id);
     $("#note-editor").value = rec ? rec.text : "";
     $("#note-status").textContent = rec ? t("savedLocal") : "";
     renderNotePreview();
+    refreshWikiTargets().catch(() => {});
   }
   function renderNotePreview() {
     const md = $("#note-editor").value;
     $("#note-preview").innerHTML = md.trim()
-      ? window.LiveBookRenderMarkdown(md).html
+      ? window.LiveBookRenderMarkdown(md, {
+          wiki: (target) => window.LiveBookWiki
+            ? window.LiveBookWiki.resolveWiki(target, wikiTargets) : null,
+          wikiMissing: t("wikiMissing"),
+        }).html
       : `<p class="muted">${t("noNote")}</p>`;
+  }
+  /* 插入双链：问目标名后在光标处插入 [[目标]]，预览里可点跳转 */
+  async function insertWikiLink() {
+    if (!cur) return;
+    const name = await askPrompt(t("wikiInsertPrompt"), "");
+    if (!name || !name.trim()) return;
+    const editor = $("#note-editor");
+    const text = "[[" + name.trim().replace(/[\[\]|]/g, "") + "]]";
+    const start = editor.selectionStart ?? editor.value.length;
+    const end = editor.selectionEnd ?? start;
+    editor.value = editor.value.slice(0, start) + text + editor.value.slice(end);
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector('[data-note-tab="edit"]')?.click();
+    editor.focus();
+    editor.setSelectionRange(start + text.length, start + text.length);
   }
   /* ---------- 书内搜索 ----------
      有文字层页直接搜；扫描页搜已 OCR 缓存；未 OCR 页如实标覆盖，
@@ -3499,6 +3643,8 @@ const LB = typeof document !== "undefined" ? (() => {
     if (annoKind) annoKind.addEventListener("change", () => { annoFilter.kind = annoKind.value; if (cur) renderAnnotationList(); });
     const annoExportBtn = $("#anno-export-md"), annoCopyBtn = $("#anno-copy-all");
     if (annoExportBtn) annoExportBtn.addEventListener("click", exportAnnotationsMarkdown);
+    const annoMapBtn = $("#anno-to-map");
+    if (annoMapBtn) annoMapBtn.addEventListener("click", annotationsToMap);
     if (annoCopyBtn) annoCopyBtn.addEventListener("click", copyAllAnnotations);
     const grid = $("#book-grid");
     const dropTargets = [grid, document.querySelector(".import-bar-wrap")].filter(Boolean);
@@ -3985,6 +4131,8 @@ const LB = typeof document !== "undefined" ? (() => {
         } catch (e) { $("#note-status").textContent = t("saveFailed", e.message); }
       }, 500);
     });
+    const wikiBtn = $("#note-wiki-insert");
+    if (wikiBtn) wikiBtn.addEventListener("click", insertWikiLink);
     document.querySelectorAll("[data-note-tab]").forEach((b) =>
       b.addEventListener("click", () => {
         document.querySelectorAll("[data-note-tab]").forEach((x) => {
@@ -3996,7 +4144,7 @@ const LB = typeof document !== "undefined" ? (() => {
       }));
   }
 
-  function show(view, bookId) {
+  function show(view, bookId, target) {
     $("#home").hidden = view !== "home";
     $("#reader").hidden = view !== "doc";
     $("#library").hidden = view !== "library";
@@ -4025,10 +4173,24 @@ const LB = typeof document !== "undefined" ? (() => {
       $("#book-reader").classList.remove("controls-visible", "panel-open");
     }
     if (view === "book") {
+      /* 已打开同一本书时深链只跳页/闪批注/开笔记，不整本重开 */
+      if (cur && cur.book.id === bookId && cur.doc) {
+        if (target && target.page) gotoPage(target.page);
+        if (target && target.anno) {
+          setTimeout(() => renderHighlights(target.anno), 350);
+          setTimeout(() => renderHighlights(), 2400);
+        }
+        if (target && target.note) {
+          setPanel("notes", true);
+          document.querySelector('[data-note-tab="preview"]')?.click();
+        }
+        showControls();
+        return;
+      }
       $("#book-title").textContent = t("loading");
       $("#pdf-stage").innerHTML = `<div class="skeleton skeleton-page"></div>`;
       showControls();
-      openBook(bookId).catch((e) => { $("#book-title").textContent = t("listLoadFailed", e.message); });
+      openBook(bookId, target).catch((e) => { $("#book-title").textContent = t("listLoadFailed", e.message); });
     }
   }
   document.addEventListener("livebook-lang", () => {
