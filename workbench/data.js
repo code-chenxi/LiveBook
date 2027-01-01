@@ -262,7 +262,41 @@ const DataCore = (() => {
       : String(Math.round(v * 100) / 100);
     return text + " " + units[i];
   }
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, storagePct, storageFill, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
+  /* 记录字节估算：JSON UTF-8 长度（IndexedDB 实际占用与此接近，明细条只作占比参考） */
+  const jsonBytes = (v) => { try { return new TextEncoder().encode(JSON.stringify(v) || "").length; } catch (_) { return 0; } };
+  /* 存储明细：分类占用 + 与浏览器估算的差额归「其他」，占比以分类总和为分母 */
+  function storageBreakdown(data, ocrBytes, usage) {
+    const d = data || {};
+    const labs = d.labs || [];
+    const cats = [
+      { key: "booksPdf", bytes: (d.books || []).reduce((s, b) => s + (Number(b.size) || 0), 0) },
+      { key: "notesAnno", bytes: jsonBytes(d.notes || []) + jsonBytes(d.annotations || []) + jsonBytes(d.books || []) },
+      { key: "maps", bytes: jsonBytes(d.maps || []) + jsonBytes(d.versions || []) },
+      { key: "labs", bytes: labs.reduce((s, l) => s + ((l.dbBytes && l.dbBytes.length) || 0), 0) +
+          jsonBytes(labs.map((l) => { const { dbBytes, ...rest } = l; return rest; })) + jsonBytes(d.runs || []) },
+      { key: "ocr", bytes: Math.max(0, Number(ocrBytes) || 0) },
+    ];
+    const known = cats.reduce((s, c) => s + c.bytes, 0);
+    if (usage != null && usage > known) cats.push({ key: "other", bytes: usage - known });
+    const total = cats.reduce((s, c) => s + c.bytes, 0);
+    return cats.map((c) => ({ ...c, pct: total ? Math.round((c.bytes / total) * 1000) / 10 : 0 }));
+  }
+  /* 书籍占用排行：按 PDF 大小降序，占比以全部 PDF 为分母 */
+  function bookRanking(books, limit) {
+    const rows = (books || []).filter((b) => Number(b.size) > 0)
+      .map((b) => ({ id: b.id, title: String(b.title || ""), size: Number(b.size) || 0 }))
+      .sort((a, b) => b.size - a.size);
+    const total = rows.reduce((s, b) => s + b.size, 0);
+    return rows.slice(0, limit || 5).map((b) => ({ ...b, pct: total ? Math.round((b.size / total) * 1000) / 10 : 0 }));
+  }
+  /* 备份状态：没数据不提醒；从未备份且有数据提醒；超过 14 天提醒 */
+  function backupStatus(lastAt, now, hasData) {
+    if (!hasData) return { state: "empty", days: null };
+    if (!lastAt || !(Number(lastAt) > 0)) return { state: "never", days: null };
+    const days = Math.floor((now - Number(lastAt)) / 86400000);
+    return { state: days >= 14 ? "stale" : "fresh", days: Math.max(0, days) };
+  }
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, storagePct, storageFill, backupFileName, planImport, fmtSize, jsonBytes, storageBreakdown, bookRanking, backupStatus, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -272,6 +306,7 @@ if (typeof document !== "undefined") (() => {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = DataCore.fmtSize;
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  const ic = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
 
   const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
   const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
@@ -327,11 +362,11 @@ if (typeof document !== "undefined") (() => {
 
   async function renderOverview() {
     /* 概览只读记录不读 PDF 字节：书多时 collect() 会把全部 PDF 读进内存 */
-    const [books, notes, annotations, maps, versions, labs, runs] = await Promise.all([
+    const [books, notes, annotations, maps, versions, labs, runs, ocrPages] = await Promise.all([
       readStore(DBS.library.name, "books"), readStore(DBS.library.name, "notes"),
       readStore(DBS.library.name, "annotations"), readStore(DBS.mindmaps.name, "maps"),
       readStore(DBS.mindmaps.name, "versions"), readStore(DBS.labs.name, "labs"),
-      readStore(DBS.labs.name, "runs"),
+      readStore(DBS.labs.name, "runs"), readStore(DBS.library.name, "ocrPages"),
     ]);
     const data = { books, notes, annotations, maps, versions, labs, runs };
     const stats = C.overviewStats(data);
@@ -339,10 +374,11 @@ if (typeof document !== "undefined") (() => {
     const estimate = C.estimateBackupBytes(manifestBytes,
       books.map((b) => Number(b.size) || 0),
       labs.map((l) => (l.dbBytes && l.dbBytes.length) || 0));
-    let quota = "", pct = null;
+    let quota = "", pct = null, usage = null;
     try {
       const est = await navigator.storage.estimate();
       if (est.usage != null) {
+        usage = est.usage;
         pct = C.storagePct(est.usage, est.quota);
         quota = est.quota != null
           ? t("quotaUsedFree", fmtSize(est.usage), fmtSize(Math.max(0, est.quota - est.usage)))
@@ -367,6 +403,74 @@ if (typeof document !== "undefined") (() => {
         : "") + `</div>`;
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
       `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") + storageCard;
+    renderStorageDetail(data, ocrPages, usage);
+    renderBackupStatus(stats);
+  }
+
+  /* 存储明细：分类占用条 + 书籍排行 + OCR 缓存清理（派生数据，清掉可再生） */
+  const CAT_LABEL = { booksPdf: "storageBooksPdf", notesAnno: "storageNotesAnno",
+    maps: "storageMaps", labs: "storageLabs", ocr: "storageOcr", other: "storageOther" };
+  const CAT_COLOR = { booksPdf: "#2563eb", notesAnno: "#db2777", maps: "#16a34a",
+    labs: "#9333ea", ocr: "#ea580c", other: "#94a3b8" };
+  function renderStorageDetail(data, ocrPages, usage) {
+    const box = $("#data-storage-detail");
+    if (!box) return;
+    const ocrBytes = (ocrPages || []).reduce((s, r) => s + C.jsonBytes(r), 0);
+    const cats = C.storageBreakdown(data, ocrBytes, usage).filter((c) => c.bytes > 0);
+    const rank = C.bookRanking(data.books, 5);
+    if (!cats.length) { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false;
+    box.innerHTML = `
+      <h2>${ic("drive")}<span>${esc(t("storageDetailTitle"))}</span></h2>
+      <div class="storage-cats">${cats.map((c) => `
+        <div class="storage-cat">
+          <span class="storage-cat-name"><i style="background:${CAT_COLOR[c.key]}"></i>${esc(t(CAT_LABEL[c.key]))}</span>
+          <span class="storage-cat-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(c.pct)}" aria-label="${esc(t(CAT_LABEL[c.key]))}"><span style="width:${Math.max(2, c.pct)}%;background:${CAT_COLOR[c.key]}"></span></span>
+          <span class="storage-cat-val">${esc(fmtSize(c.bytes))} · ${c.pct}%</span>
+        </div>`).join("")}
+      </div>
+      ${rank.length ? `<h3>${esc(t("bookRankTitle", rank.length))}</h3>
+      <ol class="book-rank">${rank.map((b) => `
+        <li><a href="#/book/${encodeURIComponent(b.id)}">${esc(b.title)}</a>
+          <span class="book-rank-track"><span style="width:${Math.max(2, b.pct)}%"></span></span>
+          <span class="book-rank-val">${esc(fmtSize(b.size))} · ${b.pct}%</span></li>`).join("")}
+      </ol>` : ""}
+      <div class="sel-row">
+        <button id="data-clear-ocr" type="button" class="ghost-btn" ${ocrPages.length ? "" : "disabled"}>
+          ${ic("trash")}<span>${esc(ocrPages.length ? t("clearOcrCache") : t("ocrCacheEmpty"))}</span>
+        </button>
+      </div>`;
+    const btn = box.querySelector("#data-clear-ocr");
+    if (btn && ocrPages.length) btn.addEventListener("click", async () => {
+      if (!(await askConfirm(t("clearOcrConfirm", ocrPages.length, fmtSize(ocrBytes)), { danger: true, confirmText: t("clearOcrCache") }))) return;
+      btn.disabled = true;
+      try {
+        await writeRows(DBS.library.name, "ocrPages", [], true);
+        showToastMsg(t("ocrCacheCleared", fmtSize(ocrBytes)));
+        renderOverview();
+      } catch (e) {
+        $("#data-status").textContent = e.message;
+        btn.disabled = false;
+      }
+    });
+  }
+
+  /* 上次备份与提醒：导出成功落 localStorage，久未备份在备份区明说 */
+  const LAST_BACKUP_KEY = "livebook-last-backup";
+  function renderBackupStatus(stats) {
+    const el = $("#data-backup-status");
+    if (!el) return;
+    let lastAt = 0;
+    try { lastAt = Number(localStorage.getItem(LAST_BACKUP_KEY)) || 0; } catch (_) { /* 隐私模式 */ }
+    const hasData = !!(stats && (stats.bookCount || stats.mapCount || stats.labCount || stats.noteCount));
+    const st = C.backupStatus(lastAt, Date.now(), hasData);
+    if (st.state === "empty") { el.textContent = ""; el.className = "backup-status"; return; }
+    const when = lastAt ? new Date(lastAt).toLocaleString(locale()) : "";
+    const ago = st.days === 0 ? t("todayWord") : st.days != null ? t("daysAgo", st.days) : "";
+    el.className = "backup-status" + (st.state === "fresh" ? " is-fresh" : " is-warn");
+    el.innerHTML = `${ic(st.state === "fresh" ? "checkCircle" : "alert")}<span>${esc(
+      lastAt ? t("lastBackup", when + (ago ? "（" + ago + "）" : "")) : t("lastBackupNever"))} ${
+      esc(st.state === "never" ? t("backupNeverWarn") : st.state === "stale" ? t("backupStaleWarn", st.days) : t("backupFresh"))}</span>`;
   }
 
   async function exportAll() {
@@ -393,6 +497,8 @@ if (typeof document !== "undefined") (() => {
       a.download = C.backupFileName(new Date());
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      try { localStorage.setItem(LAST_BACKUP_KEY, String(Date.now())); } catch (_) { /* 忽略 */ }
+      renderOverview().catch(() => {});
       $("#data-status").textContent = t("exportedMsg", fmtSize(zip.length), data.books.length, data.maps.length, data.labs.length) +
         " " + t("exportVerified") + (problems.length ? " " + t("exportProblems", problems.length) : "");
     } catch (e) {
