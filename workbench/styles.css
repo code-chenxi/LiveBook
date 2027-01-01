@@ -2270,3 +2270,44 @@ body.lb-dialog-open { overflow: hidden; }
 /* 页面淡入收短不发灰 */
 .page:not([hidden]), .map-editor:not([hidden]) { animation: page-in .1s ease-out; }
 @keyframes page-in { from { opacity: .82; } }
+
+/* ============================================================
+   第二十六批：编辑器残留对比度与栏底对齐
+   ============================================================ */
+/* 标题铅笔：进小药丸底座，深色不再半透明糊掉 */
+#map-title::after, #lab-title::after {
+  content: "✏️"; display: inline-grid; place-items: center;
+  width: 24px; height: 24px; margin-left: 8px; vertical-align: 2px;
+  font-size: 12px; opacity: 1; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+[data-theme="dark"] #map-title::after, [data-theme="dark"] #lab-title::after {
+  background: #2c3138; border-color: #454f5a; filter: brightness(1.35);
+}
+/* 分支边框加深：2px 实色分支色，连线不透明 */
+.mm-node.stage, .mm-node.sub { border-width: 2px; border-color: var(--branch, var(--border)); }
+[data-theme="dark"] .mm-node.stage, [data-theme="dark"] .mm-node.sub {
+  border-color: var(--branch, #454f5a);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--branch, transparent) 45%, transparent), 0 2px 8px rgba(0,0,0,.45);
+}
+.mm-edges path { stroke-width: 2.4; opacity: 1; }
+.mm-toggle { border-width: 2px; background: var(--bg); }
+/* 语言徽标：各语言实色底白字（JS 黄底深字），深浅都够对比 */
+.lab-badge { padding: 2px 9px; font-weight: 700; border: 1px solid transparent; }
+.lab-badge.lab-python { background: #1d4ed8; color: #fff; }
+.lab-badge.lab-js { background: #f7df1e; color: #1a1a1a; border-color: #d9c40f; }
+.lab-badge.lab-sql { background: #0f766e; color: #fff; }
+.lab-badge.lab-unknown { background: var(--surface-2); color: var(--text); border-color: var(--border); }
+/* 实验左右栏底边对齐：两列等高拉伸，代码区/输出区吃掉剩余高度 */
+.lab-layout { align-items: stretch; }
+.lab-code-col, .lab-side { display: flex; flex-direction: column; min-height: 0; }
+.lab-code-wrap {
+  flex: 1; height: auto; min-height: 200px;
+  max-height: calc(100dvh - 196px);
+}
+.lab-side .lab-output { flex: 1; min-height: 118px; max-height: none; }
+.lab-side #lab-runs { flex: none; }
+@media (max-width: 900px) {
+  .lab-code-wrap { flex: none; height: min(var(--lab-code-h, 320px), 54dvh); min-height: 190px; }
+  .lab-side .lab-output { flex: none; max-height: 260px; }
+}
