@@ -256,7 +256,7 @@ if (typeof document !== "undefined") (() => {
         <div class="map-card-actions">
           <button type="button" class="mini" data-rename="${m.id}">${t("rename")}</button>
           <button type="button" class="mini" data-export="${m.id}">${t("export")}</button>
-          <button type="button" class="mini" data-del-map="${m.id}">${t("delete")}</button>
+          <button type="button" class="mini danger" data-del-map="${m.id}">${t("delete")}</button>
         </div>
       </article>`;
     }).join("");
@@ -272,6 +272,7 @@ if (typeof document !== "undefined") (() => {
       if (!(await askConfirm(t("deleteMapConfirm", m.title), { danger: true, confirmText: t("delete") }))) return;
       await del("maps", m.id);
       for (const v of await versionsOf(m.id)) await del("versions", v.id);
+      showToastMsg(t("deletedToast", m.title));
       renderList();
     }));
   }
