@@ -318,6 +318,11 @@ if (typeof document !== "undefined") (() => {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+
+  const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
+  const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
+  const showAlert = (msg) => window.LiveBookDialog.alert(msg);
+  const showToastMsg = (msg) => window.LiveBookDialog.toast(msg);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const fmtTime = (v) => new Date(v).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const fmtBytes = (n) => { const u = ["B", "KB", "MB", "GB"]; let v = Math.max(0, n || 0), i = 0;
@@ -422,13 +427,13 @@ if (typeof document !== "undefined") (() => {
     $("#lab-grid").querySelectorAll("[data-rename]").forEach((b) =>
       b.addEventListener("click", async () => {
         const lab = labs.find((x) => x.id === b.dataset.rename);
-        const title = prompt(t("labNamePrompt"), lab.title);
+        const title = await askPrompt(t("labNamePrompt"), lab.title);
         if (title && title.trim()) { lab.title = title.trim(); lab.updatedAt = Date.now(); await put("labs", lab); renderList(); }
       }));
     $("#lab-grid").querySelectorAll("[data-del]").forEach((b) =>
       b.addEventListener("click", async () => {
         const lab = labs.find((x) => x.id === b.dataset.del);
-        if (!confirm(t("deleteLabConfirm", lab.title))) return;
+        if (!(await askConfirm(t("deleteLabConfirm", lab.title), { danger: true, confirmText: t("delete") }))) return;
         for (const r of await runsOf(lab.id)) await del("runs", r.id);
         closeSqlDb(lab.id);
         await del("labs", lab.id);
@@ -750,7 +755,7 @@ if (typeof document !== "undefined") (() => {
     });
     $("#lab-search").addEventListener("input", (e) => { labQuery = e.target.value; renderLabGrid(); });
     $("#lab-runs-clear").addEventListener("click", async () => {
-      if (!cur || !confirm(t("clearRunsConfirm"))) return;
+      if (!cur || !(await askConfirm(t("clearRunsConfirm"), { danger: true, confirmText: t("clearRuns") }))) return;
       for (const r of await runsOf(cur.id)) await del("runs", r.id);
       renderRuns();
       outputIsHint = false;
@@ -779,16 +784,16 @@ if (typeof document !== "undefined") (() => {
     });
     $("#lab-run").addEventListener("click", run);
     $("#lab-clear").addEventListener("click", () => { outputIsHint = false; setOutput(`<p class="muted">${t("outputCleared")}</p>`); });
-    $("#lab-sample").addEventListener("click", () => {
+    $("#lab-sample").addEventListener("click", async () => {
       if (!cur) return;
       if (!C.isLang(cur.lang)) return;
-      if (ta.value.trim() && !confirm(t("sampleConfirm"))) return;
+      if (ta.value.trim() && !(await askConfirm(t("sampleConfirm")))) return;
       setCode(sampleFor(cur.lang));
       scheduleSave();
     });
     $("#lab-rename").addEventListener("click", async () => {
       if (!cur) return;
-      const title = prompt(t("labNamePrompt"), cur.title);
+      const title = await askPrompt(t("labNamePrompt"), cur.title);
       if (title && title.trim()) {
         cur.title = title.trim(); cur.updatedAt = Date.now();
         $("#lab-title").textContent = cur.title;
@@ -832,7 +837,7 @@ if (typeof document !== "undefined") (() => {
           fmtBytes(file.size), fmtBytes(C.LIMITS.sqliteBytes))]));
         return;
       }
-      if (!confirm(t("importDbConfirm"))) return;
+      if (!(await askConfirm(t("importDbConfirm"), { danger: true }))) return;
       const bytes = new Uint8Array(await file.arrayBuffer());
       const SQL = await sqljs();
       try {

@@ -162,6 +162,92 @@ const DocCore = (() => {
   return { esc, inline, renderMarkdown, highlightHtml, searchSnippet, currentTocIndex, pruneScrollMemory, excerptText, routeKind };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DocCore;
+/* ---------- 站内弹窗：替代原生 confirm/alert/prompt ----------
+   原生弹窗样式与站内不一致，自动化环境还会自动取消导致删除执行不了。
+   Promise 化：confirm→boolean、prompt→string|null、alert→void；
+   遮罩/Esc 取消，焦点陷阱与回焦，危险操作红色确认钮且默认聚焦取消。 */
+if (typeof document !== "undefined") (() => {
+  const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+  let queue = Promise.resolve();
+  let toastTimer = null;
+  function toast(msg) {
+    let el = document.querySelector("#lb-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "lb-toast"; el.className = "lb-toast";
+      el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite");
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+  function open(kind, message, opts) {
+    opts = opts || {};
+    const run = () => new Promise((resolve) => {
+      const prevFocus = document.activeElement;
+      const wrap = document.createElement("div");
+      wrap.className = "lb-dialog-wrap";
+      const isPrompt = kind === "prompt";
+      const isAlert = kind === "alert";
+      wrap.innerHTML = `
+        <div class="lb-dialog-backdrop"></div>
+        <section class="lb-dialog" role="${isAlert ? "alertdialog" : "dialog"}" aria-modal="true" aria-label="">
+          <p class="lb-dialog-msg"></p>
+          ${isPrompt ? `<input class="lb-dialog-input" type="text">` : ""}
+          <div class="lb-dialog-actions">
+            ${isAlert ? "" : `<button type="button" class="ghost-btn lb-dialog-cancel"></button>`}
+            <button type="button" class="${opts.danger ? "danger-btn" : "primary-btn"} lb-dialog-ok"></button>
+          </div>
+        </section>`;
+      const msgEl = wrap.querySelector(".lb-dialog-msg");
+      msgEl.textContent = message;
+      wrap.querySelector(".lb-dialog").setAttribute("aria-label", message);
+      const input = wrap.querySelector(".lb-dialog-input");
+      if (input) { input.value = opts.value || ""; input.setAttribute("aria-label", message); }
+      const okBtn = wrap.querySelector(".lb-dialog-ok");
+      const cancelBtn = wrap.querySelector(".lb-dialog-cancel");
+      okBtn.textContent = opts.confirmText || (isAlert ? t("dialogOk") : t("dialogConfirm"));
+      if (cancelBtn) cancelBtn.textContent = t("cancel");
+      document.body.appendChild(wrap);
+      document.body.classList.add("lb-dialog-open");
+      const done = (value) => {
+        wrap.remove();
+        document.body.classList.remove("lb-dialog-open");
+        if (prevFocus && prevFocus.focus) prevFocus.focus();
+        resolve(value);
+      };
+      okBtn.addEventListener("click", () => done(isPrompt ? input.value : true));
+      if (cancelBtn) cancelBtn.addEventListener("click", () => done(isPrompt ? null : false));
+      wrap.querySelector(".lb-dialog-backdrop").addEventListener("click",
+        () => done(isPrompt ? null : isAlert ? true : false));
+      wrap.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.stopPropagation(); done(isPrompt ? null : isAlert ? true : false); }
+        else if (e.key === "Enter" && isPrompt && e.target === input) { e.preventDefault(); done(input.value); }
+        else if (e.key === "Tab") {
+          const focusables = [...wrap.querySelectorAll("button, input")];
+          const first = focusables[0], last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        }
+      });
+      /* 危险操作默认聚焦取消，防回车误删；输入弹窗聚焦并全选 */
+      if (input) { input.focus(); input.select(); }
+      else if (opts.danger && cancelBtn) cancelBtn.focus();
+      else okBtn.focus();
+    });
+    queue = queue.then(run, run);
+    return queue;
+  }
+  window.LiveBookDialog = {
+    confirm: (message, opts) => open("confirm", message, opts),
+    prompt: (label, value) => open("prompt", label, { value }),
+    alert: (message) => open("alert", message),
+    toast,
+  };
+})();
+
 
 /* ---------- 浏览器端 ---------- */
 if (typeof document !== "undefined") (() => {

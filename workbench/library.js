@@ -714,6 +714,11 @@ const LB = typeof document !== "undefined" ? (() => {
   const fmtSize = C.fmtSize;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const t = (k, ...a) => (window.LiveBookI18N ? window.LiveBookI18N.t(k, ...a) : k);
+
+  const askConfirm = (msg, opts) => window.LiveBookDialog.confirm(msg, opts);
+  const askPrompt = (label, value) => window.LiveBookDialog.prompt(label, value);
+  const showAlert = (msg) => window.LiveBookDialog.alert(msg);
+  const showToastMsg = (msg) => window.LiveBookDialog.toast(msg);
   const locale = () => (window.LiveBookI18N ? window.LiveBookI18N.locale() : "zh-CN");
   const fmtDate = (v) => v ? new Date(v).toLocaleDateString(locale()) : "—";
   const fmtDateTime = (v) => v ? new Date(v).toLocaleString(locale(),
@@ -882,13 +887,13 @@ const LB = typeof document !== "undefined" ? (() => {
   async function importFiles(files) {
     if (importing) return;
     const list = [...files].filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
-    if (!list.length) { alert(t("choosePdf")); return; }
+    if (!list.length) { showToastMsg(t("choosePdf")); return; }
     /* 导入前配额预估：明显装不下先问，不等写一半才失败 */
     try {
       const est = await navigator.storage.estimate();
       const total = list.reduce((n, f) => n + f.size, 0);
       const check = C.quotaCheck(est.usage, est.quota, total);
-      if (!check.ok && !confirm(t("quotaWarnImport", fmtSize(total), fmtSize(check.free)))) return;
+      if (!check.ok && !(await askConfirm(t("quotaWarnImport", fmtSize(total), fmtSize(check.free))))) return;
     } catch (_) { /* 估算不可用就照常导入，失败时再报 */ }
     importing = true;
     const totalSize = list.reduce((n, f) => n + f.size, 0);
@@ -907,7 +912,7 @@ const LB = typeof document !== "undefined" ? (() => {
       importing = false;
       setImportProgress({ name: list[0].name, meta: fmtSize(totalSize), percent: 0,
         error: true, stageText: t("importStageFailed") + "：" + e.message });
-      alert(t("importPdfFailed", e.message));
+      showAlert(t("importPdfFailed", e.message));
       return;
     }
     const failed = [];
@@ -971,7 +976,7 @@ const LB = typeof document !== "undefined" ? (() => {
       setImportProgress({ name: failed[0].split("：")[0], meta: fmtSize(totalSize),
         percent: C.importProgress(list, list.length - 1, "done", 1).percent,
         error: true, stageText: t("importStageFailed") + "：" + failed.join("；") });
-      alert(t("importPdfFailed", failed.join("\n")));
+      showAlert(t("importPdfFailed", failed.join("\n")));
     } else {
       setImportProgress({ name: list[list.length - 1].name,
         meta: t("importProgressMeta", list.length, list.length, fmtSize(totalSize)) + " · 100%",
@@ -1270,7 +1275,7 @@ const LB = typeof document !== "undefined" ? (() => {
       btn.disabled = false;
     });
     card.querySelector("[data-detail-rename]").addEventListener("click", async () => {
-      const title = prompt(t("bookNamePrompt"), displayTitle(detail.book));
+      const title = await askPrompt(t("bookNamePrompt"), displayTitle(detail.book));
       if (title && title.trim()) {
         detail.book.title = title.trim();
         await put("books", detail.book);
@@ -1280,7 +1285,7 @@ const LB = typeof document !== "undefined" ? (() => {
     });
     card.querySelector("[data-detail-delete]").addEventListener("click", async () => {
       const book = detail.book;
-      if (!confirm(t("deleteBookConfirm", displayTitle(book)))) return;
+      if (!(await askConfirm(t("deleteBookConfirm", displayTitle(book)), { danger: true, confirmText: t("delete") }))) return;
       await del("books", book.id); await del("files", book.id); await del("notes", book.id);
       for (const a of await annotationsOf(book.id)) await del("annotations", a.id);
       await deleteOcrCache(book.id);
@@ -1804,22 +1809,7 @@ const LB = typeof document !== "undefined" ? (() => {
     showToast(t("annoSaved"));
   }
   /* 统一 toast 反馈：批注保存/复制等操作有明确回执，自动消失不遮正文 */
-  let toastTimer = null;
-  function showToast(msg) {
-    let el = document.querySelector("#lb-toast");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "lb-toast";
-      el.className = "lb-toast";
-      el.setAttribute("role", "status");
-      el.setAttribute("aria-live", "polite");
-      document.body.appendChild(el);
-    }
-    el.textContent = msg;
-    el.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
-  }
+  function showToast(msg) { showToastMsg(msg); }
   let pendingSelection = null;
   /* ---------- 滑词选择 ----------
      不用浏览器原生选区（iOS 长按选整页）：长按进入、滑动逐词吸附，
@@ -2464,7 +2454,7 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   async function ocrMissingAndSearch() {
     if (!cur || !bookSearch.missing.length) return;
-    if (!confirm(t("bookSearchOcrWarn"))) return;
+    if (!(await askConfirm(t("bookSearchOcrWarn")))) return;
     const token = ++bookSearch.token;
     const status = $("#book-search-status");
     const missing = [...bookSearch.missing];
@@ -2950,7 +2940,7 @@ const LB = typeof document !== "undefined" ? (() => {
       try {
         if (pendingSelection) await navigator.clipboard.writeText(pendingSelection.quote);
         showToast(t("copied"));
-      } catch (e) { alert(t("copyFailed", e.message)); }
+      } catch (e) { showToastMsg(t("copyFailed", e.message)); }
       clearSlideSelection();
     });
     $("#sel-comment").addEventListener("click", () => {

@@ -1981,3 +1981,50 @@ body.reading .lb-toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
 [data-theme="dark"] .tok-com { color: #7d8794; }
 [data-theme="dark"] .tok-num { color: #fdba74; }
 [data-theme="dark"] .tok-fn { color: #93c5fd; }
+
+/* ============================================================
+   第二十一批：站内确认/输入弹窗（替代原生 confirm/alert/prompt）
+   ============================================================ */
+body.lb-dialog-open { overflow: hidden; }
+.lb-dialog-wrap {
+  position: fixed; inset: 0; z-index: 90; display: grid; place-items: center;
+  padding: 20px;
+}
+.lb-dialog-backdrop {
+  position: absolute; inset: 0; background: rgba(9, 9, 11, .48);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+.lb-dialog {
+  position: relative; width: min(420px, 100%); padding: 24px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .28);
+  animation: detail-in .18s ease;
+}
+[data-theme="dark"] .lb-dialog { border-color: #3a424c; }
+.lb-dialog-msg { margin: 0; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
+.lb-dialog-input {
+  width: 100%; margin-top: 16px; height: 44px; padding: 0 13px;
+  border: 1px solid var(--border); border-radius: 11px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 15px;
+}
+.lb-dialog-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.lb-dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; }
+.lb-dialog-actions .primary-btn, .lb-dialog-actions .ghost-btn, .danger-btn {
+  min-height: 42px; padding: 9px 20px; border-radius: 11px;
+  font: inherit; font-size: 14px; font-weight: 650; cursor: pointer;
+}
+.danger-btn { border: 1px solid #dc2626; background: #dc2626; color: #fff; }
+.danger-btn:hover { background: #b91c1c; }
+[data-theme="dark"] .danger-btn { border-color: #f87171; background: #b91c1c; color: #fff; }
+@media (max-width: 640px) {
+  .lb-dialog-wrap { place-items: end center; padding: 0; }
+  .lb-dialog {
+    width: 100%; border-radius: 22px 22px 0 0; border-bottom: 0;
+    padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
+    animation: detail-sheet-in .2s ease;
+  }
+  .lb-dialog-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .lb-dialog-actions button { min-height: 48px; }
+  .lb-dialog-actions .lb-dialog-ok:only-child { grid-column: 1 / -1; }
+}
