@@ -1413,3 +1413,93 @@ body {
   animation: search-flash-pulse 1s ease-in-out 2;
 }
 @keyframes search-flash-pulse { 50% { background: rgba(250, 204, 21, .15); } }
+
+/* ============================================================
+   导入横条 + 导入进度 + 滑词批注（真机反馈：导入卡太大、长按选整页）
+   ============================================================ */
+.import-bar-wrap { margin-top: 22px; }
+.import-bar {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 12px 16px; border: 1.5px dashed var(--border); border-radius: 14px;
+  background: var(--surface); color: var(--text);
+  font: inherit; font-size: 14.5px; font-weight: 650; cursor: pointer; text-align: left;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.import-bar:hover:not(:disabled), .import-bar.dragging {
+  border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
+}
+.import-bar:disabled { opacity: .55; cursor: wait; }
+.import-bar-hint { margin-left: auto; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.import-progress {
+  margin-top: 10px; padding: 12px 16px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--surface);
+}
+.import-progress[hidden] { display: none; }
+.import-progress-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.import-progress-name {
+  font-weight: 650; font-size: 14px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.import-progress-meta { flex: none; margin-left: auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.import-progress-close {
+  flex: none; width: 28px; height: 28px; border: 0; border-radius: 999px;
+  background: var(--surface-2); color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.import-progress-track {
+  height: 8px; margin-top: 10px; border-radius: 999px;
+  background: var(--surface-2); overflow: hidden;
+}
+.import-progress-track span {
+  display: block; height: 100%; width: 0; border-radius: inherit;
+  background: var(--accent); transition: width .18s ease;
+}
+.import-progress.is-error .import-progress-track span { background: #dc2626; }
+.import-progress-stage { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.import-progress.is-error .import-progress-stage { color: #dc2626; }
+[data-theme="dark"] .import-progress.is-error .import-progress-stage { color: #f87171; }
+/* 网格只放书；空书架不留大格子，空状态文案在下方 */
+.book-grid.is-empty { display: none; }
+.library-page .empty { margin-top: 22px; }
+
+/* 滑词：关掉原生选区与长按菜单（iOS 长按选整页的根源），高亮/手柄自己画 */
+.page-wrap, .textLayer {
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
+}
+.textLayer span { cursor: text; }
+.sel-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.sel-rect {
+  position: absolute; border-radius: 2px;
+  background: rgba(26, 115, 232, .34);
+}
+.sel-handle {
+  position: absolute; width: 44px; height: 44px; pointer-events: auto;
+  touch-action: none; cursor: ew-resize; z-index: 4;
+  -webkit-tap-highlight-color: transparent;
+}
+.sel-handle::before { /* 手柄竖线贴选区边缘 */
+  content: ""; position: absolute; left: 50%; width: 2.5px; height: 22px;
+  background: #1a73e8; transform: translateX(-50%);
+}
+.sel-handle::after { /* 圆钮：够大好拖 */
+  content: ""; position: absolute; left: 50%; width: 20px; height: 20px;
+  border-radius: 999px; background: #1a73e8; border: 2.5px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35); transform: translateX(-50%);
+}
+.sel-handle-start { transform: translate(-50%, -100%); }
+.sel-handle-start::before { bottom: 0; }
+.sel-handle-start::after { bottom: 18px; }
+.sel-handle-end { transform: translate(-50%, 0); }
+.sel-handle-end::before { top: 0; }
+.sel-handle-end::after { top: 18px; }
+/* 批注条：按钮够大好点，窄屏不溢出 */
+.sel-tools { max-width: calc(100vw - 16px); border-radius: 14px; }
+.sel-tools button { min-height: 36px; }
+.sel-tools .swatch { width: 30px; height: 30px; }
+@media (max-width: 640px) {
+  .import-bar { padding: 13px 14px; }
+  .import-bar-hint { display: none; }
+  .import-progress { padding: 12px 14px; }
+  .sel-tools button { min-height: 40px; padding: 6px 10px; }
+  .sel-tools .swatch { width: 32px; height: 32px; }
+}
