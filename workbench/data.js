@@ -204,6 +204,12 @@ const DataCore = (() => {
     if (usage == null || !quota || quota <= 0) return null;
     return Math.max(0, Math.min(100, Math.round((usage / quota) * 1000) / 10));
   }
+  /* 小用量也要看得见：填充给最小可见宽，文案如实标不到 1% 不夸大 */
+  function storageFill(pct) {
+    if (pct == null) return null;
+    return { width: pct <= 0 ? 0 : Math.max(3, pct), tiny: pct > 0 && pct < 1,
+      label: pct >= 1 ? Math.round(pct) + "%" : null };
+  }
   function estimateBackupBytes(manifestBytes, fileSizes, labSizes) {
     const overhead = (n) => n * 128 + 22;
     return manifestBytes + fileSizes.reduce((a, b) => a + b, 0) +
@@ -256,7 +262,7 @@ const DataCore = (() => {
       : String(Math.round(v * 100) / 100);
     return text + " " + units[i];
   }
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, storagePct, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, storagePct, storageFill, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -352,10 +358,12 @@ if (typeof document !== "undefined") (() => {
     ];
     /* 第 6 卡存储用量：与前 5 卡凑齐 3×2 / 2×3 网格，不再第 5 卡孤行；
        页首已提示本地存储与备份，这里不再重复同一句警告 */
+    const fill = C.storageFill(pct);
+    const pctText = fill ? (fill.tiny ? t("storagePctTiny") : fill.label ? t("storagePctUsed", fill.label) : "") : "";
     const storageCard = `<div class="data-row data-storage"><span>${esc(t("overviewStorage"))}</span>` +
-      `<span>${esc(quota || "—")}</span>` +
-      (pct != null
-        ? `<span class="storage-track${pct >= 85 ? " is-high" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-label="${esc(t("overviewStorage"))}"><span style="width:${pct}%"></span></span>`
+      `<span class="storage-val">${esc(quota || "—")}${pctText ? ` <em class="storage-pct">${esc(pctText)}</em>` : ""}</span>` +
+      (fill
+        ? `<span class="storage-track${pct >= 85 ? " is-high" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-label="${esc(t("overviewStorage"))}"><span style="width:${fill.width}%"></span></span>`
         : "") + `</div>`;
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
       `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") + storageCard;

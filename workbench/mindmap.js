@@ -247,11 +247,14 @@ if (typeof document !== "undefined") (() => {
       const thumb = `<span class="map-thumb" aria-hidden="true"><span class="map-thumb-root">${esc(th.root)}</span>${
         th.branches.map((b) => `<span class="map-thumb-branch">${esc(b)}</span>`).join("")}${
         th.more ? `<span class="map-thumb-more">${esc(t("moreBranches", th.more))}</span>` : ""}</span>`;
+      const chips = th.branches.map((b) => `<span class="map-chip">${esc(b)}</span>`).join("") +
+        (th.more ? `<span class="map-chip is-more">${esc(t("moreBranches", th.more))}</span>` : "");
       return `
       <article class="map-card has-thumb">
         <a class="map-card-main" href="#/mindmap/${m.id}">${thumb}<span class="map-card-text">
           <span class="map-card-title">${esc(m.title)}</span>
-          <span class="map-card-meta">${esc(t("nodeCount", C.count(m.root)))} · ${fmtDate(m.updatedAt)}${m.bookTitle ? ` · ${esc(quoteBook(m.bookTitle))}` : ""}</span>
+          <span class="map-card-stats"><span>🧩 ${esc(t("nodeCount", C.count(m.root)))}</span><span>🌿 ${esc(t("branchCount", (m.root && m.root.children || []).length))}</span><span>🕐 ${esc(t("updatedShort", fmtDate(m.updatedAt)))}</span>${m.bookTitle ? `<span>📖 ${esc(quoteBook(m.bookTitle))}</span>` : ""}</span>
+          ${chips ? `<span class="map-chips">${chips}</span>` : ""}
         </span></a>
         <div class="map-card-actions">
           <button type="button" class="mini" data-rename="${m.id}">${t("rename")}</button>

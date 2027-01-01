@@ -2212,3 +2212,61 @@ body.lb-dialog-open { overflow: hidden; }
 .stats, .map-card-meta, .book-meta p { color: var(--muted); }
 .search input::placeholder, .shelf-tools input::placeholder { color: var(--muted); }
 [data-theme="dark"] .storage-track > span { background: var(--accent); }
+
+/* ============================================================
+   第二十五批：空状态去重与垂直分布、导图卡铺开、存储可见、淡入收短
+   ============================================================ */
+/* 页眉与空状态不再同 emoji：空状态换相关但不同的呈现，图标进虚线圆 */
+#book-empty::before { content: "📖"; }
+#map-empty::before { content: "🌿"; }
+#lab-empty::before { content: "⚗️"; }
+#book-empty::before, #map-empty::before, #lab-empty::before {
+  display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 4px;
+  font-size: 30px; border: 1.5px dashed var(--border); border-radius: 50%;
+  background: var(--surface);
+}
+/* 列表页垂直分布：空状态在剩余空间居中偏上，快捷入口跟在下方填下半屏，
+   不把空状态盒子硬撑高 */
+#library, #mindmaps, #labs { display: flex; flex-direction: column; min-height: calc(100dvh - 120px); }
+#library[hidden], #mindmaps[hidden], #labs[hidden] { display: none; }
+.empty-extra { display: none; }
+#library:has(#book-empty:not([hidden])) .empty-extra[data-for="book-empty"],
+#mindmaps:has(#map-empty:not([hidden])) .empty-extra[data-for="map-empty"],
+#labs:has(#lab-empty:not([hidden])) .empty-extra[data-for="lab-empty"] {
+  display: block; margin-top: 14px; text-align: center;
+}
+#library:has(#book-empty:not([hidden])) #book-empty,
+#mindmaps:has(#map-empty:not([hidden])) #map-empty,
+#labs:has(#lab-empty:not([hidden])) #lab-empty { margin-top: auto; }
+.empty-extra { margin-bottom: auto; }
+.empty-tip { margin: 0 auto 14px; max-width: 520px; color: var(--muted); font-size: 13.5px; line-height: 1.7; }
+.quick-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.quick-row a {
+  padding: 10px 18px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text); font-size: 14px; font-weight: 600;
+}
+.quick-row a:hover { border-color: var(--accent); text-decoration: none; }
+@media (max-width: 820px) {
+  #library, #mindmaps, #labs { min-height: calc(100dvh - 190px); }
+  .quick-row a { flex: 1 1 40%; text-align: center; padding: 12px 8px; }
+}
+/* 导图卡右半铺开：统计行 + 分支摘要 chips 横向利用整行 */
+.map-card-text { display: flex; flex-direction: column; gap: 8px; align-self: stretch; justify-content: center; }
+.map-card-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 13px; }
+.map-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.map-chip {
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 3px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 550;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+}
+.map-chip.is-more { color: var(--muted); }
+.map-card.has-thumb .map-card-actions { justify-content: flex-end; }
+/* 存储卡：字号与其它卡一致，百分比文案醒目，填充最小可见 */
+.data-storage .storage-val { font-size: 16px; font-weight: 650; line-height: 1.45; }
+@media (max-width: 820px) { .data-storage .storage-val { font-size: 15px; } }
+.storage-pct { font-style: normal; color: var(--accent); font-weight: 700; white-space: nowrap; }
+.storage-track { height: 9px; }
+.storage-track > span { min-width: 0; }
+/* 页面淡入收短不发灰 */
+.page:not([hidden]), .map-editor:not([hidden]) { animation: page-in .1s ease-out; }
+@keyframes page-in { from { opacity: .82; } }
