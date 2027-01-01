@@ -558,7 +558,7 @@ if (typeof document !== "undefined") (() => {
     for (const id of ["home", "reader", "library", "book-reader", "mindmaps", "map-editor", "labs", "lab-editor"])
       $("#" + id).hidden = true;
     $("#data").hidden = false;
-    document.querySelectorAll(".topnav a").forEach((a) => {
+    document.querySelectorAll(".topnav a, .tabbar a").forEach((a) => {
       const on = a.dataset.nav === "data";
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");

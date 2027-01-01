@@ -1266,3 +1266,94 @@ body.detail-open { overflow: hidden; }
   .outline-toggle { width: 30px; height: 38px; }
   .outline-toggle-spacer { width: 30px; }
 }
+
+/* ============================================================
+   移动端原生 App 式导航：底部 Tab 栏 + 极简标题栏；
+   emoji 点缀与视觉打磨（用户明确要求多用 emoji）
+   ============================================================ */
+.tabbar { display: none; }
+.mobile-title { display: none; }
+@media (max-width: 820px) {
+  /* 顶部只留品牌 + 页面名 + 语言/主题小图标，导航移到底部 */
+  .topnav { display: none; }
+  .topbar { gap: 10px; padding: calc(8px + env(safe-area-inset-top)) 14px 8px; }
+  .brand-sub { display: none; }
+  .mobile-title {
+    display: block; flex: 1; min-width: 0;
+    font-size: 16px; font-weight: 700; letter-spacing: .01em;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #lang-toggle, #theme {
+    width: 36px; height: 36px; flex: none; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border);
+    font-size: 12.5px;
+  }
+  /* 底部 Tab 栏：emoji + 文字，当前项高亮，安全区适配 */
+  .tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    display: flex; gap: 4px;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(16px) saturate(1.4);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -6px 24px rgba(15, 23, 42, .07);
+  }
+  [data-theme="dark"] .tabbar { box-shadow: 0 -6px 24px rgba(0, 0, 0, .35); }
+  .tabbar a {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px;
+    padding: 5px 0 3px; border-radius: 14px;
+    color: var(--muted); font-size: 11px; font-weight: 550; line-height: 1.25;
+    text-decoration: none; -webkit-tap-highlight-color: transparent;
+    transition: background .15s ease, color .15s ease, transform .15s ease;
+  }
+  .tabbar a:active { transform: scale(.94); }
+  .tab-emoji {
+    font-size: 22px; line-height: 1.15;
+    filter: grayscale(.55); opacity: .72;
+    transition: filter .15s ease, opacity .15s ease, transform .15s ease;
+  }
+  .tabbar a.active { color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+  .tabbar a.active .tab-emoji { filter: none; opacity: 1; transform: translateY(-1px) scale(1.08); }
+  /* 内容给底栏让位；沉浸阅读隐藏底栏且不留白 */
+  body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  body.reading { padding-bottom: 0; }
+  body.reading .tabbar { display: none; }
+  .footer { padding-bottom: 14px; }
+}
+
+/* 视觉打磨：柔和背景、圆角阴影间距统一、焦点可见 */
+body {
+  background:
+    radial-gradient(1100px 480px at 50% -180px, var(--accent-soft), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
+}
+[data-theme="dark"] body {
+  background:
+    radial-gradient(1100px 480px at 50% -180px, color-mix(in srgb, var(--accent) 14%, transparent), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
+}
+.topbar { box-shadow: 0 1px 0 var(--border), 0 8px 24px rgba(15, 23, 42, .04); }
+[data-theme="dark"] .topbar { box-shadow: 0 1px 0 var(--border); }
+.library-head h1, .intro h1 { letter-spacing: -.015em; }
+.empty {
+  border-radius: 18px; padding: 30px 22px; font-size: 14.5px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, .04);
+}
+.map-card, .doc-row { border-radius: 16px; transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+.map-card:hover, .doc-row:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .09);
+}
+[data-theme="dark"] .map-card:hover, [data-theme="dark"] .doc-row:hover {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .4);
+}
+.primary-btn { border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 32%, transparent); }
+.primary-btn:active, .ghost-btn:active { transform: scale(.98); }
+.ghost-btn { border-radius: 12px; transition: border-color .12s ease, background .12s ease, transform .12s ease; }
+.import-card { border-radius: 12px 16px 16px 12px; }
+.import-plus { border: 0; font-size: 30px; }
+.detail-ocr-btn { border-radius: 11px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

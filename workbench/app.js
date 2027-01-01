@@ -294,8 +294,19 @@ function moveKbd(delta) {
 }
 
 /* ---------- routing ---------- */
+/* 移动端极简标题栏的页面名，随路由同步（桌面端不显示） */
+let mobileTitleKey = "navLibrary";
+function syncMobileTitle() {
+  const el = $("#mobile-title");
+  if (el) el.textContent = t(mobileTitleKey);
+}
 async function route() {
   const seq = ++routeSeq;
+  mobileTitleKey = { library: "navLibrary", book: "navLibrary",
+    mindmaps: "navMindmap", mindmap: "navMindmap",
+    labs: "navLab", lab: "navLab", data: "navData",
+    home: "navDocs", doc: "navDocs" }[DocCore.routeKind(location.hash)] || "navLibrary";
+  syncMobileTitle();
   saveScrollMemory();
   /* 非文档页不等文档索引：深链首屏立即打开并收起加载骨架 */
   if (DocCore.routeKind(location.hash) !== "doc" && DocCore.routeKind(location.hash) !== "home")
@@ -465,6 +476,7 @@ fetch("index.json")
   });
 window.addEventListener("hashchange", route);
 document.addEventListener("livebook-lang", () => {
+  syncMobileTitle();
   renderStats();
   renderGroups();
   renderList();
