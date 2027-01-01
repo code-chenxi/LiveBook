@@ -128,6 +128,7 @@
       </div>
     </div>
   </section>
+  <section id="continue-reading" class="continue-reading" hidden></section>
   <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的。导入第一本 PDF，进度、批注和笔记都会存在这里。</p>
   <div class="empty-extra" data-for="book-empty"><button type="button" id="empty-import-btn" class="shelf-import-btn empty-import-btn"><span class="ic" data-icon="plus" aria-hidden="true"></span><span data-i18n="importPdf">导入 PDF</span></button><p class="empty-tip" data-i18n="bookEmptyTip"></p><nav class="quick-row"><a href="#/mindmaps"><span class="ic" data-icon="mindmap" aria-hidden="true"></span><span data-i18n="quickToMaps"></span></a><a href="#/labs"><span class="ic" data-icon="flask" aria-hidden="true"></span><span data-i18n="quickToLabs"></span></a><a href="#/data"><span class="ic" data-icon="database" aria-hidden="true"></span><span data-i18n="quickToData"></span></a></nav></div>
@@ -147,14 +148,47 @@
       <button id="toggle-search" type="button" class="reader-icon-btn" aria-label="书内搜索" data-i18n-aria="bookSearch"><span class="ic" data-icon="search" aria-hidden="true"></span></button>
       <button id="toggle-outline" type="button" class="reader-icon-btn" data-i18n="outline" aria-pressed="false">目录</button>
       <button id="toggle-notes" type="button" class="reader-icon-btn" data-i18n="notes" aria-pressed="false">笔记</button>
+      <button id="toggle-bookmark" type="button" class="reader-icon-btn reader-icon-only" aria-label="添加书签" data-i18n-aria="bookmarkAdd" aria-pressed="false"><span class="ic" data-icon="bookmark" aria-hidden="true"></span></button>
     </div>
     <div class="reader-bar reader-bar-bottom">
       <button id="page-prev" type="button" class="reader-icon-btn" aria-label="上一页" data-i18n-aria="prevPage">‹</button>
       <input id="page-slider" type="range" min="1" max="1" step="1" value="1" aria-label="页码进度" data-i18n-aria="pageProgress">
       <span class="page-jump"><input id="page-input" type="number" min="1" value="1" aria-label="页码" data-i18n-aria="pageNumber"> / <span id="page-total">–</span> · <span id="page-pct">0%</span></span>
       <button id="page-next" type="button" class="reader-icon-btn" aria-label="下一页" data-i18n-aria="nextPage">›</button>
+      <button id="toggle-settings" type="button" class="reader-icon-btn reader-icon-only" aria-label="阅读设置" data-i18n-aria="readerSettings" aria-expanded="false" aria-controls="reader-settings"><span class="ic" data-icon="sliders" aria-hidden="true"></span></button>
     </div>
   </div>
+  <div id="reader-settings-backdrop" class="reader-settings-backdrop" hidden></div>
+  <section id="reader-settings" class="reader-settings" hidden role="dialog" aria-label="阅读设置" data-i18n-aria="readerSettings">
+    <div class="reader-settings-grab" aria-hidden="true"></div>
+    <div class="reader-settings-head">
+      <span data-i18n="readerSettings">阅读设置</span>
+      <button type="button" id="reader-settings-close" class="reader-side-close" aria-label="关闭" data-i18n-aria="close">×</button>
+    </div>
+    <div class="reader-settings-group">
+      <span class="reader-settings-label" data-i18n="paperTheme">纸张主题</span>
+      <div class="paper-row" role="group" aria-label="纸张主题" data-i18n-aria="paperTheme">
+        <button type="button" class="paper-swatch paper-white" data-paper="white" aria-pressed="true"><span class="paper-aa" aria-hidden="true">Aa</span><span data-i18n="paperWhite">白</span></button>
+        <button type="button" class="paper-swatch paper-sepia" data-paper="sepia" aria-pressed="false"><span class="paper-aa" aria-hidden="true">Aa</span><span data-i18n="paperSepia">护眼米</span></button>
+        <button type="button" class="paper-swatch paper-night" data-paper="night" aria-pressed="false"><span class="paper-aa" aria-hidden="true">Aa</span><span data-i18n="paperNight">夜间</span></button>
+      </div>
+    </div>
+    <div class="reader-settings-group">
+      <span class="reader-settings-label" data-i18n="pageTurnMode">翻页方式</span>
+      <div class="reader-seg" role="group" aria-label="翻页方式" data-i18n-aria="pageTurnMode">
+        <button type="button" data-read-mode="single" aria-pressed="true" data-i18n="modeSingle">单页</button>
+        <button type="button" data-read-mode="scroll" aria-pressed="false" data-i18n="modeScroll">连续</button>
+      </div>
+    </div>
+    <div class="reader-settings-group">
+      <span class="reader-settings-label"><span data-i18n="brightness">亮度</span> <span id="brightness-value" class="brightness-value">100%</span></span>
+      <div class="brightness-row">
+        <span class="ic brightness-sun sun-small" data-icon="sun" aria-hidden="true"></span>
+        <input id="brightness-slider" type="range" min="40" max="100" step="1" value="100" aria-label="亮度" data-i18n-aria="brightness">
+        <span class="ic brightness-sun sun-large" data-icon="sun" aria-hidden="true"></span>
+      </div>
+    </div>
+  </section>
   <div id="reader-progress-line" class="reader-progress-line" aria-hidden="true"><span id="reader-progress-fill"></span></div>
   <div id="ocr-progress" class="ocr-progress" aria-live="polite" hidden></div>
   <section id="book-search" class="book-search" hidden aria-label="书内搜索" data-i18n-aria="bookSearch">
@@ -178,6 +212,10 @@
         <button type="button" class="reader-side-close" data-close-panels aria-label="关闭" data-i18n-aria="close">×</button>
       </div>
       <nav id="outline" class="reader-side-body outline-body" aria-label="书籍目录" data-i18n-aria="outlineAria"></nav>
+      <section class="bookmark-box outline-bookmarks">
+        <h2 data-i18n="bookmarks">书签</h2>
+        <div data-bookmark-list></div>
+      </section>
     </aside>
     <section id="pdf-stage" class="pdf-stage" aria-label="PDF 阅读区" data-i18n-aria="pdfStageAria">
       <div id="page-wrap" class="page-wrap">
@@ -205,6 +243,8 @@
         </div>
         <textarea id="note-editor" placeholder="这本书的 Markdown 笔记，自动保存到本地…" data-i18n-ph="notePh" aria-label="书籍笔记" data-i18n-aria="bookNoteAria"></textarea>
         <div id="note-preview" class="article" hidden></div>
+        <h2 data-i18n="bookmarks">书签</h2>
+        <div data-bookmark-list></div>
         <h2 data-i18n="annotations">批注</h2>
         <p class="muted anno-hint" data-i18n="annoHint">在正文里选中文字即可高亮、划线、写评论。</p>
         <div class="anno-tools">
@@ -228,6 +268,7 @@
         <div id="annotation-list"></div>
       </div>
     </aside>
+    <div id="reader-brightness" class="reader-brightness" aria-hidden="true"></div>
     <div id="reader-backdrop" class="reader-backdrop" hidden></div>
   </div>
   <div id="sel-tools" class="sel-tools" hidden>

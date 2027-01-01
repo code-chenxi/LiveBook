@@ -247,6 +247,13 @@ const I18N = (() => {
       exportMarkdown: "导出 Markdown", copyOutline: "复制大纲", outlineCopied: "大纲已复制",
       copyFailedShort: "复制失败", addChildHere: "加子节点", addSiblingHere: "加同级节点",
       collapseNode: "折叠分支", expandNode: "展开分支", centerNode: "定位到节点",
+      finishedBadge: "读完", readerSettings: "阅读设置", paperTheme: "纸张主题",
+      paperWhite: "白", paperSepia: "护眼米", paperNight: "夜间",
+      pageTurnMode: "翻页方式", brightness: "亮度",
+      bookmarks: "书签", bookmarkAdd: "添加书签", bookmarkRemove: "移除书签",
+      bookmarkAdded: "已添加书签 · 第 {a} 页", bookmarkRemoved: "已移除书签 · 第 {a} 页",
+      bookmarkDeletePage: "删除第 {a} 页书签",
+      noBookmarks: "还没有书签。点控制条上的书签按钮标记当前页。",
     },
     en: {
       brandSub: "Workbench", navDocs: "Docs", navLibrary: "Library", navMindmap: "Mindmaps",
@@ -488,6 +495,13 @@ const I18N = (() => {
       exportMarkdown: "Export Markdown", copyOutline: "Copy outline", outlineCopied: "Outline copied",
       copyFailedShort: "Copy failed", addChildHere: "Add child", addSiblingHere: "Add sibling",
       collapseNode: "Collapse branch", expandNode: "Expand branch", centerNode: "Center node",
+      finishedBadge: "Finished", readerSettings: "Reading settings", paperTheme: "Paper theme",
+      paperWhite: "White", paperSepia: "Sepia", paperNight: "Night",
+      pageTurnMode: "Page turning", brightness: "Brightness",
+      bookmarks: "Bookmarks", bookmarkAdd: "Add bookmark", bookmarkRemove: "Remove bookmark",
+      bookmarkAdded: "Bookmarked page {a}", bookmarkRemoved: "Bookmark removed · page {a}",
+      bookmarkDeletePage: "Delete bookmark on page {a}",
+      noBookmarks: "No bookmarks yet. Tap the bookmark button in the controls to mark this page.",
     },
   };
   let lang = "zh";
