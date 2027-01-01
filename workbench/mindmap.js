@@ -139,18 +139,30 @@ const MindmapCore = (() => {
   function fitView(stageW, stageH, contentW, contentH) {
     if (!stageW || !stageH || stageW < 10 || stageH < 10) return null;
     const w = Math.max(1, contentW || 1), h = Math.max(1, contentH || 1);
-    const k = Math.max(0.3, Math.min(1.15, (stageW - 90) / w, (stageH - 70) / h));
+    /* 默认 100%：放得下就不放大也不缩小；放不下才等比缩小适配。
+       整图真居中（此前偏上 0.42 且 x 有 24 下限，小图偏左上）。 */
+    const k = Math.max(0.3, Math.min(1, (stageW - 48) / w, (stageH - 48) / h));
     return {
       k,
-      x: Math.max(24, (stageW - w * k) / 2),
-      y: Math.max(24, (stageH - h * k) * 0.42), /* 小图光学居中偏上，不沉到中下 */
+      x: w * k <= stageW ? (stageW - w * k) / 2 : 24,
+      y: h * k <= stageH ? (stageH - h * k) / 2 : 24,
+    };
+  }
+  /* 列表缩略图数据：根节点 + 一级分支（最多 4 条），其余计数。
+     纯文字排布比等比缩小的节点图可读，卡片一眼看清主题结构。 */
+  function thumbData(root) {
+    const kids = (root && Array.isArray(root.children)) ? root.children : [];
+    return {
+      root: String((root && root.text) || ""),
+      branches: kids.slice(0, 4).map((c) => String(c.text || "")),
+      more: Math.max(0, kids.length - 4),
     };
   }
   /* 自动保存快照：捕获目标导图深拷贝，切导图后定时器仍存回原导图 */
   function makeSaveSnapshot(map) {
     return map ? { id: map.id, map: JSON.parse(JSON.stringify(map)) } : null;
   }
-  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView };
+  return { uid, createNode, find, isDescendant, count, addChild, addSibling, remove, move, nodeWidth, layout, visibleOrder, validateTree, pruneVersions, dragThreshold, dropMode, edgePanDelta, clampZoom, makeSaveSnapshot, pinchView, fitView, thumbData };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = MindmapCore;
 
@@ -225,18 +237,24 @@ if (typeof document !== "undefined") (() => {
     const maps = (await getAll("maps")).sort((a, b) => b.updatedAt - a.updatedAt);
     $("#map-empty").hidden = maps.length > 0;
     $("#map-empty").textContent = t("mapEmpty"); /* 加载失败文案不污染空状态 */
-    $("#map-grid").innerHTML = maps.map((m) => `
-      <article class="map-card">
-        <a class="map-card-main" href="#/mindmap/${m.id}">
+    $("#map-grid").innerHTML = maps.map((m) => {
+      const th = C.thumbData(m.root);
+      const thumb = `<span class="map-thumb" aria-hidden="true"><span class="map-thumb-root">${esc(th.root)}</span>${
+        th.branches.map((b) => `<span class="map-thumb-branch">${esc(b)}</span>`).join("")}${
+        th.more ? `<span class="map-thumb-more">${esc(t("moreBranches", th.more))}</span>` : ""}</span>`;
+      return `
+      <article class="map-card has-thumb">
+        <a class="map-card-main" href="#/mindmap/${m.id}">${thumb}<span class="map-card-text">
           <span class="map-card-title">${esc(m.title)}</span>
           <span class="map-card-meta">${esc(t("nodeCount", C.count(m.root)))} · ${fmtDate(m.updatedAt)}${m.bookTitle ? ` · ${esc(quoteBook(m.bookTitle))}` : ""}</span>
-        </a>
+        </span></a>
         <div class="map-card-actions">
           <button type="button" class="mini" data-rename="${m.id}">${t("rename")}</button>
           <button type="button" class="mini" data-export="${m.id}">${t("export")}</button>
           <button type="button" class="mini" data-del-map="${m.id}">${t("delete")}</button>
         </div>
-      </article>`).join("");
+      </article>`;
+    }).join("");
     const byId = (id) => maps.find((m) => m.id === id);
     $("#map-grid").querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
       const m = byId(b.dataset.rename);
