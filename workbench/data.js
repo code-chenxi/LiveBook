@@ -199,6 +199,11 @@ const DataCore = (() => {
       labDbBytes: labs.reduce((s, l) => s + ((l.dbBytes && l.dbBytes.length) || 0), 0),
     };
   }
+  /* 存储用量占比：无配额返回 null（只显示已用不画条），有配额钳制 0–100 */
+  function storagePct(usage, quota) {
+    if (usage == null || !quota || quota <= 0) return null;
+    return Math.max(0, Math.min(100, Math.round((usage / quota) * 1000) / 10));
+  }
   function estimateBackupBytes(manifestBytes, fileSizes, labSizes) {
     const overhead = (n) => n * 128 + 22;
     return manifestBytes + fileSizes.reduce((a, b) => a + b, 0) +
@@ -251,7 +256,7 @@ const DataCore = (() => {
       : String(Math.round(v * 100) / 100);
     return text + " " + units[i];
   }
-  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
+  return { crc32, zipStore, unzipEntries, buildBackup, validateManifest, verifyBackup, estimateBackupBytes, overviewStats, storagePct, backupFileName, planImport, fmtSize, FORMAT, VERSION, DEFAULT_MSGS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = DataCore;
 
@@ -328,13 +333,16 @@ if (typeof document !== "undefined") (() => {
     const estimate = C.estimateBackupBytes(manifestBytes,
       books.map((b) => Number(b.size) || 0),
       labs.map((l) => (l.dbBytes && l.dbBytes.length) || 0));
-    let quota = "";
+    let quota = "", pct = null;
     try {
       const est = await navigator.storage.estimate();
-      if (est.usage != null) quota = est.quota != null
-        ? t("quotaUsedFree", fmtSize(est.usage), fmtSize(Math.max(0, est.quota - est.usage)))
-        : t("quotaUsed", fmtSize(est.usage));
-    } catch (_) { /* 估算不可用就不显示 */ }
+      if (est.usage != null) {
+        pct = C.storagePct(est.usage, est.quota);
+        quota = est.quota != null
+          ? t("quotaUsedFree", fmtSize(est.usage), fmtSize(Math.max(0, est.quota - est.usage)))
+          : t("quotaUsed", fmtSize(est.usage));
+      }
+    } catch (_) { /* 估算不可用：存储卡只显示占位，网格仍齐 */ }
     const rows = [
       [t("overviewBooks"), t("overviewBooksVal", stats.bookCount, fmtSize(stats.pdfBytes))],
       [t("overviewNotes"), t("overviewNotesVal", stats.noteCount, stats.annotationCount)],
@@ -342,9 +350,15 @@ if (typeof document !== "undefined") (() => {
       [t("overviewLabs"), t("overviewLabsVal", stats.labCount, stats.runCount)],
       [t("overviewBackup"), t("overviewBackupVal", fmtSize(estimate))],
     ];
+    /* 第 6 卡存储用量：与前 5 卡凑齐 3×2 / 2×3 网格，不再第 5 卡孤行；
+       页首已提示本地存储与备份，这里不再重复同一句警告 */
+    const storageCard = `<div class="data-row data-storage"><span>${esc(t("overviewStorage"))}</span>` +
+      `<span>${esc(quota || "—")}</span>` +
+      (pct != null
+        ? `<span class="storage-track${pct >= 85 ? " is-high" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-label="${esc(t("overviewStorage"))}"><span style="width:${pct}%"></span></span>`
+        : "") + `</div>`;
     $("#data-overview").innerHTML = rows.map(([k, v]) =>
-      `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") +
-      (quota ? `<p class="muted">${esc(quota)} ${esc(t("quotaNote"))}</p>` : "");
+      `<div class="data-row"><span>${k}</span><span>${esc(v)}</span></div>`).join("") + storageCard;
   }
 
   async function exportAll() {
