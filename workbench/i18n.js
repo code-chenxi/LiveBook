@@ -116,7 +116,7 @@ const I18N = (() => {
       errorPrefix: "错误：", workerFailed: "Worker 执行失败",
       timeoutMsg: "运行超过 {a} 秒，已终止（可能是死循环）",
       functionLabel: "[函数 {a}]", anonymous: "匿名",
-      untitledLab: "未命名{a}实验", sampleConfirm: "用示例代码替换当前内容？",
+      untitledLab: "未命名 {a} 实验", sampleConfirm: "用示例代码替换当前内容？",
       importDbConfirm: "导入会替换这个实验当前的数据库，继续？",
       dbImported: "数据库已导入，可以运行查询了。",
       dbImportFailed: "导入失败，这不是有效的 SQLite 文件（{a}）",

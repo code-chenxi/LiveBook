@@ -992,6 +992,9 @@ const LB = typeof document !== "undefined" ? (() => {
     const shelfSearchEl = $("#shelf-search"), shelfSortEl = $("#shelf-sort");
     if (shelfSearchEl) shelfSearchEl.disabled = all.length === 0;
     if (shelfSortEl) shelfSortEl.disabled = all.length === 0;
+    /* 空书架不留禁用控件像坏了：整行工具先藏起来，有书再出现 */
+    const shelfTools = document.querySelector("#library .shelf-tools");
+    if (shelfTools) shelfTools.hidden = all.length === 0;
     const readModeEl = $("#shelf-readmode");
     if (readModeEl) readModeEl.value = localStorage.getItem("livebook-read-mode") === "scroll" ? "scroll" : "single";
     const noMatch = $("#book-no-match");
