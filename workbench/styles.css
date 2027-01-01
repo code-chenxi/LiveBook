@@ -1918,3 +1918,66 @@ body.reading .lb-toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
   border-color: #f87171; background: rgba(248, 113, 113, .10);
 }
 [data-theme="dark"] .data-strategies label { border-color: #363e47; }
+
+/* ============================================================
+   第二十批：实验新建语言标注、代码高亮、高度按内容
+   ============================================================ */
+/* 新建语言与新建按钮成组，标签明说这是新建用的，不与现有实验混淆 */
+.new-lab-group {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 6px 5px 14px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--surface);
+}
+.new-lab-label { font-size: 13px; font-weight: 650; color: var(--muted); white-space: nowrap; }
+.new-lab-group #lab-new-lang { min-height: 38px; border-radius: 10px; }
+.new-lab-group .primary-btn { min-height: 38px; }
+@media (max-width: 820px) {
+  .new-lab-group { width: 100%; padding: 6px; }
+  .new-lab-label { padding-left: 8px; }
+  .new-lab-group #lab-new-lang { flex: 1; min-height: 44px; }
+  .new-lab-group .primary-btn { flex: 1; min-height: 44px; }
+}
+/* 标题按内容宽上限钳制，状态靠右，不再标题占满整行 */
+#lab-editor .book-reader-head h1 { flex: 0 1 auto; max-width: min(420px, 40vw); }
+#lab-status { margin-left: auto; }
+@media (max-width: 820px) {
+  #lab-editor .book-reader-head h1 { max-width: none; }
+  #lab-status { margin-left: 0; }
+}
+/* 左右列标题对齐；代码框高度按内容（JS 写 --lab-code-h），输出有界，
+   运行记录紧跟输出首屏可见、列表内滚动不撑长页面 */
+.lab-layout { align-items: start; }
+.lab-code-col { min-width: 0; }
+.lab-code-col h2, .lab-side h2 { margin: 0 0 10px; font-size: 15px; }
+.lab-code-wrap { height: var(--lab-code-h, 320px); min-height: 220px; max-height: 560px; }
+.lab-side { display: block; }
+.lab-output { flex: none; min-height: 118px; max-height: 300px; overflow: auto; }
+#lab-runs { max-height: 248px; overflow: auto; padding-right: 2px; }
+@media (max-width: 820px) {
+  .lab-code-wrap { height: min(var(--lab-code-h, 320px), 52dvh); min-height: 240px; }
+  .lab-output { max-height: 260px; }
+  #lab-runs { max-height: 220px; }
+}
+/* 高亮层：与 textarea 同字体同内边距同行高，textarea 文字透明只留光标 */
+.lab-code-edit { position: relative; flex: 1; min-width: 0; display: flex; }
+#lab-highlight {
+  position: absolute; inset: 0; margin: 0; padding: 14px 16px;
+  overflow: hidden; pointer-events: none; white-space: pre;
+  font: 13.5px/1.65 ui-monospace, "JetBrains Mono", Consolas, monospace;
+  color: var(--text); background: var(--bg);
+}
+#lab-code {
+  position: relative; z-index: 1; flex: 1; min-width: 0;
+  background: transparent; color: transparent; caret-color: var(--text);
+}
+#lab-code::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+.tok-kw { color: #7c3aed; font-weight: 650; }
+.tok-str { color: #15803d; }
+.tok-com { color: #8a94a0; font-style: italic; }
+.tok-num { color: #c2410c; }
+.tok-fn { color: #1a73e8; }
+[data-theme="dark"] .tok-kw { color: #c4b5fd; }
+[data-theme="dark"] .tok-str { color: #86efac; }
+[data-theme="dark"] .tok-com { color: #7d8794; }
+[data-theme="dark"] .tok-num { color: #fdba74; }
+[data-theme="dark"] .tok-fn { color: #93c5fd; }

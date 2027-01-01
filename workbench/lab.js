@@ -265,11 +265,50 @@ const LabCore = (() => {
     return { results, rowsModified: db.getRowsModified() };
   }
 
+
+  /* 轻量语法高亮（不引重库）：基础分词 注释/字符串/数字/关键字/函数名，
+     输出已转义 HTML，叠在透明文字 textarea 下层。非完整语法解析，
+     分词错位只影响颜色不影响代码本身。 */
+  const KEYWORDS = {
+    js: new Set("const let var function return if else for while do switch case break continue new class extends import from export default async await try catch finally throw typeof instanceof in of null undefined true false this void delete yield static get set".split(" ")),
+    python: new Set("def return if elif else for while import from as class try except finally with lambda pass break continue and or not in is None True False yield raise global nonlocal assert del async await print".split(" ")),
+    sql: new Set("SELECT FROM WHERE INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE IF NOT EXISTS PRIMARY KEY ORDER BY GROUP HAVING LIMIT OFFSET JOIN LEFT RIGHT INNER OUTER ON AS AND OR NULL IS IN LIKE BETWEEN DISTINCT COUNT SUM AVG MAX MIN DESC ASC ALTER DROP INDEX VIEW UNION ALL CASE WHEN THEN ELSE END".split(" ")),
+  };
+  const escHtml = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function highlight(code, lang) {
+    const src = String(code ?? "");
+    const kw = KEYWORDS[lang] || KEYWORDS.js;
+    const comment = lang === "python" ? /#[^\n]*/ : lang === "sql" ? /--[^\n]*|\/\*[\s\S]*?\*\// : /\/\/[^\n]*|\/\*[\s\S]*?\*\//;
+    const str = lang === "python"
+      ? /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/
+      : lang === "sql" ? /'(?:''|[^'])*'|"(?:[^"])*"/
+      : /`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/;
+    const re = new RegExp(`(${comment.source})|(${str.source})|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_$][\\w$]*)`, "g");
+    let out = "", last = 0, m;
+    while ((m = re.exec(src))) {
+      out += escHtml(src.slice(last, m.index));
+      const tok = m[0], com = m[1], st = m[2], num = m[3], word = m[4];
+      if (com) out += `<span class="tok-com">${escHtml(tok)}</span>`;
+      else if (st) out += `<span class="tok-str">${escHtml(tok)}</span>`;
+      else if (num) out += `<span class="tok-num">${escHtml(tok)}</span>`;
+      else if (word && (kw.has(word) || (lang === "sql" && kw.has(word.toUpperCase()))))
+        out += `<span class="tok-kw">${escHtml(tok)}</span>`;
+      else if (word && /^\s*\(/.test(src.slice(re.lastIndex)))
+        out += `<span class="tok-fn">${escHtml(tok)}</span>`;
+      else out += escHtml(tok);
+      last = re.lastIndex;
+    }
+    return out + escHtml(src.slice(last)) + "\n";
+  }
+  /* 代码框高度按内容：行高 13.5*1.65≈22.3 + 上下内边距，下限保编辑区、上限保首屏 */
+  const editorHeight = (lineCount) =>
+    Math.max(220, Math.min(560, Math.ceil(Math.max(1, lineCount || 1) * 22.3) + 30));
+
   const isLang = (lang) => Object.prototype.hasOwnProperty.call(LANGS, lang);
   const pruneRuns = (runs, keep) =>
     runs.slice().sort((a, b) => b.at - a.at).slice(keep || 30);
 
-  return { LANGS, SAMPLES, SAMPLES_EN, DEFAULT_LABELS, LIMITS, formatValue, jsWorkerSource, runJs, runSql, isLang, langInfo, pruneRuns, createLineLimiter, sqlValueText, truncateSqlResults, makeSaveSnapshot, dbBytesToUint8, sqlChangeStamp };
+  return { LANGS, SAMPLES, SAMPLES_EN, DEFAULT_LABELS, LIMITS, formatValue, jsWorkerSource, runJs, runSql, isLang, langInfo, pruneRuns, createLineLimiter, sqlValueText, truncateSqlResults, makeSaveSnapshot, dbBytesToUint8, sqlChangeStamp, highlight, editorHeight };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LabCore;
 
@@ -435,6 +474,17 @@ if (typeof document !== "undefined") (() => {
       lineCount = n;
     }
     $("#lab-lines").scrollTop = ta.scrollTop;
+    syncHighlight();
+  }
+  /* 高亮层与 textarea 同步：内容、滚动位置、框高按行数 */
+  function syncHighlight() {
+    const ta = $("#lab-code"), hl = $("#lab-highlight");
+    if (!ta || !hl) return;
+    hl.innerHTML = ta.value.length > 100000 ? ta.value.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])) + "\n" : C.highlight(ta.value, cur ? cur.lang : "js");
+    hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
+    const lines = ta.value ? ta.value.split("\n").length : 1;
+    const wrap = document.querySelector(".lab-code-wrap");
+    if (wrap) wrap.style.setProperty("--lab-code-h", C.editorHeight(lines) + "px");
   }
   function scheduleLineNumbers() {
     if (lineRaf) return;
@@ -710,8 +760,12 @@ if (typeof document !== "undefined") (() => {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushSave(); });
     window.addEventListener("pagehide", () => { flushSave(); });
     const ta = $("#lab-code");
-    ta.addEventListener("input", () => { scheduleLineNumbers(); scheduleSave(); });
-    ta.addEventListener("scroll", () => { $("#lab-lines").scrollTop = ta.scrollTop; });
+    ta.addEventListener("input", () => { syncHighlight(); scheduleLineNumbers(); scheduleSave(); });
+    ta.addEventListener("scroll", () => {
+      $("#lab-lines").scrollTop = ta.scrollTop;
+      const hl = $("#lab-highlight");
+      if (hl) { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+    });
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Tab") {
         e.preventDefault();
