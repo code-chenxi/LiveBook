@@ -104,6 +104,23 @@
         aria-valuenow="0" id="import-progress-bar-wrap"><span id="import-progress-fill"></span></div>
       <p id="import-progress-stage" class="import-progress-stage"></p>
     </div>
+    <div id="ocr-job-panel" class="ocr-job-panel" hidden aria-live="polite">
+      <div class="import-progress-head">
+        <span class="ocr-job-title"><span class="ic" data-icon="scan" aria-hidden="true"></span><span data-i18n="preOcrTitle">提前 OCR</span></span>
+        <span id="ocr-job-name" class="import-progress-name"></span>
+        <span id="ocr-job-meta" class="import-progress-meta"></span>
+        <button type="button" id="ocr-job-close" class="import-progress-close"
+          aria-label="后台继续" data-i18n-aria="preOcrBackground">×</button>
+      </div>
+      <div class="import-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+        aria-valuenow="0" id="ocr-job-bar-wrap"><span id="ocr-job-fill"></span></div>
+      <p id="ocr-job-stage" class="import-progress-stage"></p>
+      <p id="ocr-job-hint" class="ocr-job-hint"></p>
+      <div class="ocr-job-actions">
+        <button type="button" id="ocr-job-background" class="ghost-btn" data-i18n="preOcrBackground">后台继续</button>
+        <button type="button" id="ocr-job-cancel" class="ghost-btn" data-i18n="preOcrCancel">取消 OCR</button>
+      </div>
+    </div>
   </section>
   <section id="book-grid" class="book-grid" aria-live="polite"><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div><div class="skeleton skeleton-cover"></div></section>
   <p id="book-empty" class="empty" hidden data-i18n="bookEmpty">书架还是空的。导入第一本 PDF，进度、批注和笔记都会存在这里。</p>

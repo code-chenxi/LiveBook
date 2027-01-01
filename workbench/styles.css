@@ -2707,3 +2707,37 @@ body.lb-dialog-open { overflow: hidden; }
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 }
+
+/* 整本提前 OCR：进度面板 / 书架卡状态行 / 阅读卡 OCR 区 */
+.ocr-job-panel {
+  margin-top: 10px; padding: 12px 16px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--surface);
+}
+.ocr-job-panel[hidden] { display: none; }
+.ocr-job-title { display: inline-flex; align-items: center; gap: 6px; flex: none; font-weight: 650; font-size: 14px; color: var(--accent); }
+.ocr-job-title .ic-svg { width: 17px; height: 17px; }
+.ocr-job-panel .import-progress-track span { transition: width .25s ease; }
+.ocr-job-panel.is-error .import-progress-track span { background: #dc2626; }
+.ocr-job-panel.is-error .import-progress-stage { color: #dc2626; }
+[data-theme="dark"] .ocr-job-panel.is-error .import-progress-stage { color: #f87171; }
+.ocr-job-hint { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+.ocr-job-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.ocr-job-actions .ghost-btn { padding: 7px 14px; font-size: 13px; }
+.book-ocr-row { display: block; margin-top: 8px; }
+.book-ocr-row[hidden] { display: none; }
+.book-ocr-status { display: block; color: var(--muted); font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.book-ocr-track { display: block; height: 4px; margin-top: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.book-ocr-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .25s ease; }
+.book-ocr-btn {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 7px;
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px;
+  font-weight: 600; cursor: pointer;
+}
+.book-ocr-btn:hover { border-color: var(--accent); color: var(--accent); }
+.book-ocr-btn .ic-svg { width: 14px; height: 14px; }
+.detail-ocr-box { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.detail-ocr-head { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--accent); }
+.detail-ocr-head .ic-svg { width: 16px; height: 16px; }
+.detail-ocr-row { margin-top: 6px; }
+.detail-ocr-row .book-ocr-status { font-size: 13px; color: var(--text); }

@@ -483,14 +483,78 @@ const LibraryCore = (() => {
     const lines = convert(data.lines); /* 词框太少时退到行框，至少能整行选 */
     return lines.length > words.length ? lines : words;
   }
-  /* 懒 OCR 队列计划：当前页优先，再邻近页；已缓存/已失败/越界跳过。
-     只做当前页 ±1，不整本书一次性 OCR 卡死阅读。 */
+  /* 懒 OCR 队列计划（整本提前 OCR 没覆盖到的页兜底）：当前页优先，再邻近页；
+     已缓存/已失败/越界跳过，只做当前页 ±1。 */
   function ocrQueuePlan(current, total, cached, failed) {
     const skip = new Set([...(cached || []), ...(failed || [])]);
     return [current, current + 1, current - 1]
       .filter((p) => p >= 1 && p <= total && !skip.has(p));
   }
   const needsOcr = (hasText, cached) => !hasText && !cached;
+  /* ---------- 整本提前 OCR（纯逻辑） ----------
+     导入时就排队整本识别，用的时候只读缓存。先抽样查文字层：
+     绝大多数页有文字层的是文字版书，整本跳过；扫描/混合书再逐页查，
+     只识别没有文字层且没缓存的页，已缓存页永不重跑（中断续跑靠这个）。 */
+  const OCR_TEXT_MIN = 20; /* 与阅读/搜索一致：去空白不足 20 字算扫描页 */
+  const hasTextLayer = (text) => String(text || "").replace(/\s/g, "").length >= OCR_TEXT_MIN;
+  /* 抽样页：跳过封面/版权页一带，余下均匀取至多 16 页；小书全查不抽样 */
+  function ocrSamplePages(total) {
+    const n = Math.max(0, total | 0);
+    if (n <= 20) return Array.from({ length: n }, (_, i) => i + 1);
+    const count = 16, start = 3, out = [];
+    for (let i = 0; i < count; i++)
+      out.push(Math.min(n, start + Math.floor((i * (n - start)) / count)));
+    return [...new Set(out)];
+  }
+  /* 抽样判定：大书且抽样页 >=80% 有文字层才整本跳过，其余逐页查精确处理 */
+  function ocrSampleDecision(total, sampleText, sampleCount) {
+    if ((total | 0) <= 20 || !sampleCount) return "full";
+    return sampleText / sampleCount >= 0.8 ? "skip" : "full";
+  }
+  /* 整本计划：missing 只含未缓存的扫描页（续跑只跑这些） */
+  function ocrBookPlan(total, cachedPages, textPages) {
+    const n = Math.max(0, total | 0);
+    const cached = new Set((cachedPages || []).filter((p) => p >= 1 && p <= n));
+    const text = new Set((textPages || []).filter((p) => p >= 1 && p <= n && !cached.has(p)));
+    const missing = [];
+    for (let p = 1; p <= n; p++) if (!cached.has(p) && !text.has(p)) missing.push(p);
+    return { total: n, missing, ocrDone: cached.size, textCount: text.size,
+      scannedTotal: cached.size + missing.length,
+      done: cached.size + text.size };
+  }
+  /* 真实百分比：已处理页 + 当前页识别分数，未全完不报 100 */
+  function ocrBookPercent(total, done, currentFrac) {
+    const n = Math.max(0, total | 0);
+    if (!n) return 100;
+    const d = Math.max(0, Math.min(n, Number(done) || 0));
+    if (d >= n) return 100;
+    const f = Math.max(0, Math.min(1, Number(currentFrac) || 0));
+    return Math.min(99, Math.floor(((d + f) / n) * 100));
+  }
+  /* 剩余时间只按本轮实测速度估，没跑完一页不瞎报 */
+  function ocrEtaSeconds(elapsedMs, doneThisRun, remaining) {
+    if (!doneThisRun || !remaining || !(elapsedMs > 0)) return null;
+    return Math.round((elapsedMs / doneThisRun) * remaining / 1000);
+  }
+  const isLargeOcrBook = (total) => (Number(total) || 0) >= 200;
+  /* 展示状态归一：关页面后残留的 running/pending 是已中断；
+     备份恢复会清 OCR 缓存，done 但缓存对不上时降为未完成可补做 */
+  function ocrDisplayState(ocr, cachedCount, total, active) {
+    if (active) return ocr && ocr.state === "queued" ? "queued" : "running";
+    if (!ocr || !ocr.state) return "unknown";
+    if (ocr.state === "running" || ocr.state === "pending" || ocr.state === "checking")
+      return "interrupted";
+    if (ocr.state === "done" && (ocr.ocrDone || 0) > 0 &&
+        (cachedCount || 0) < ocr.ocrDone) return "partial";
+    return ocr.state;
+  }
+  /* 阅读时把当前页提到剩余队列最前，先识别正在看的页 */
+  function prioritizeOcrPage(list, page) {
+    const out = [...(list || [])];
+    const at = out.indexOf(page);
+    if (at > 0) { out.splice(at, 1); out.unshift(page); }
+    return out;
+  }
   /* 书内搜索：pages=[{page,text}]，返回每页首个命中摘要与命中次数 */
   function searchPages(pages, query, cap) {
     const q = String(query || "").trim().toLowerCase();
@@ -702,7 +766,7 @@ const LibraryCore = (() => {
     pink: { label: "粉", css: "rgba(244,143,177,.45)", rgb: [0.96, 0.56, 0.69] },
     blue: { label: "蓝", css: "rgba(100,181,246,.45)", rgb: [0.39, 0.71, 0.96] },
   };
-  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
+  return { pickTitle, progressInfo, fitScale, scaleToPercent, rectsToFractions, mergeRects, fractionToPdfRect, pointInRects, hitAnnotation, filterAnnotations, sortBooks, currentOutlineIndex, inferOutlineDepth, buildOutlineTree, visibleOutlineRows, defaultOutlineExpanded, ensureOutlineExpanded, quotaCheck, textItemsToText, fmtSize, clampScale, classifySwipe, classifyVerticalSwipe, tapZone, pinchScale, isLongPress, decideGesture, countAnnotations, noteSummary, bookDetailInfo, needsMetaExtraction, isValidIsbn13, isValidIsbn10, extractIsbn, extractPublisher, extractBookMeta, normalizeOcrText, extractIsbnOcr, extractPublisherOcr, extractBookMetaOcr, ocrWordsFromData, ocrQueuePlan, needsOcr, hasTextLayer, ocrSamplePages, ocrSampleDecision, ocrBookPlan, ocrBookPercent, ocrEtaSeconds, isLargeOcrBook, ocrDisplayState, prioritizeOcrPage, searchPages, matchWordRects, splitTextUnits, orderWords, hitWordIndex, normalizeSelection, selectionUnits, joinUnits, selectionQuote, selectionRects, adjustHandle, shouldActivateSlideSelect, placeSelectionTools, importStageFraction, importProgress, isLargeImport, COLORS };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = LibraryCore;
 
@@ -795,6 +859,350 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   async function deleteOcrCache(bookId) {
     for (const r of await ocrCachePages(bookId)) await del("ocrPages", r.id).catch(() => {});
+  }
+  async function ocrCacheCount(bookId) {
+    try {
+      const d = await db();
+      return await new Promise((res, rej) => {
+        const req = d.transaction("ocrPages").objectStore("ocrPages").index("bookId").count(bookId);
+        req.onsuccess = () => res(req.result || 0);
+        req.onerror = () => rej(req.error);
+      });
+    } catch (_) { return 0; }
+  }
+
+  /* ---------- 整本提前 OCR 队列 ----------
+     导入后自动排队，老书手动补做走同一条队列。全站串行一本一本、一页一页，
+     不卡页面；进度面板可关掉后台继续，书架卡/阅读卡同步状态；
+     状态落 book.ocr（兼容旧书目，无此字段即未做），结果落现有 ocrPages，
+     取消/关页面后已缓存页不重跑，续跑只跑未识别页。 */
+  const preOcrJobs = new Map(); /* bookId -> job（排队中或运行中） */
+  const preOcrQueue = [];
+  let preOcrActiveJob = null, preOcrLastJob = null;
+  let ocrPanelDismissed = false, ocrPanelHideTimer = null;
+  const sleep0 = () => new Promise((res) => setTimeout(res, 0));
+
+  function ocrJobPercent(job) {
+    return C.ocrBookPercent(job.total, job.done,
+      job.phase === "running" ? (job.currentPct || 0) / 100 : 0);
+  }
+  function ocrEtaText(job) {
+    if (!job.runStartedAt || !job.remaining || !job.remaining.length) return "";
+    const sec = C.ocrEtaSeconds(Date.now() - job.runStartedAt,
+      job.runDonePages, job.remaining.length);
+    if (sec == null) return "";
+    return sec < 60 ? t("preOcrEtaLess") : t("preOcrEta", Math.ceil(sec / 60));
+  }
+  /* 状态文案：job 与书目记录共用一套字段（ocrDone/total/done） */
+  function ocrStatusText(state, info) {
+    const a = info.ocrDone || 0, b = info.total || 0;
+    switch (state) {
+      case "queued": return t("preOcrQueued", a, b);
+      case "checking": return t("preOcrChecking", info.checkingPage || 0, b);
+      case "preparing": return t("preOcrPreparing", info.currentPct || 0);
+      case "cancelling": return t("preOcrCancelling");
+      case "running": return t("preOcrRunning", info.currentPage || 0,
+        info.done || 0, b, info.percent || 0);
+      case "done": return t("preOcrDone", a, b);
+      case "skipped": return t("preOcrSkipped");
+      case "cancelled": return t("preOcrCancelled", a, b);
+      case "interrupted": return t("preOcrInterrupted", a, b);
+      case "partial": return t("preOcrPartial", a, b);
+      case "error": return t("preOcrError", info.error || "", a, b);
+      default: return t("preOcrUnknown", a, b);
+    }
+  }
+  function ocrJobState(job) {
+    if (job.finalState) return job.finalState;
+    if (job.state === "queued") return "queued";
+    if (job.cancelled) return "cancelling";
+    return job.phase || "running";
+  }
+  /* 书架卡/阅读卡的 OCR 行：状态 + 进度条 + 入口按钮（完成/跳过不占位） */
+  function ocrRowHtml(book, cachedCount) {
+    const job = preOcrJobs.get(book.id);
+    const total = book.pages || (book.ocr && book.ocr.total) || 0;
+    const state = job ? ocrJobState(job)
+      : C.ocrDisplayState(book.ocr, cachedCount, total, false);
+    const info = job ? { ...job, percent: ocrJobPercent(job) }
+      : { ocrDone: cachedCount || 0, total, done: (book.ocr && book.ocr.done) || 0,
+          error: book.ocr && book.ocr.error };
+    const hidden = !job && (state === "done" || state === "skipped");
+    const pct = job ? info.percent
+      : C.ocrBookPercent(total, Math.max(info.done, info.ocrDone), 0);
+    const action = job ? "cancel" : "start";
+    const label = job ? t("preOcrCancel")
+      : state === "unknown" ? t("preOcrBtn") : t("preOcrResume");
+    return `<span class="book-ocr-row" data-ocr-row="${book.id}"${hidden ? " hidden" : ""}>
+      <span class="book-ocr-status" data-ocr-status>${esc(ocrStatusText(state, info))}</span>
+      <span class="book-ocr-track" aria-hidden="true"><span data-ocr-fill style="width:${pct}%"></span></span>
+      <button type="button" class="book-ocr-btn" data-ocr-action="${action}" data-ocr-book="${book.id}"${hidden ? " hidden" : ""}>${ic("scan")} ${esc(label)}</button>
+    </span>`;
+  }
+  function updateOcrRowEl(row, job) {
+    if (!row || !job) return;
+    row.hidden = false;
+    const state = ocrJobState(job);
+    const pct = ocrJobPercent(job);
+    const status = row.querySelector("[data-ocr-status]");
+    if (status) status.textContent = ocrStatusText(state, { ...job, percent: pct });
+    const fill = row.querySelector("[data-ocr-fill]");
+    if (fill) fill.style.width = pct + "%";
+    const btn = row.querySelector("[data-ocr-action]");
+    if (btn) {
+      const finished = !!job.finalState;
+      btn.hidden = finished && (state === "done" || state === "skipped");
+      btn.dataset.ocrAction = finished ? "start" : "cancel";
+      btn.innerHTML = ic("scan") + " " + esc(finished ? t("preOcrResume") : t("preOcrCancel"));
+    }
+  }
+  function renderOcrPanel() {
+    const panel = $("#ocr-job-panel");
+    if (!panel) return;
+    const job = preOcrActiveJob || preOcrQueue[0] || preOcrLastJob;
+    if (!job || ocrPanelDismissed) { panel.hidden = true; return; }
+    clearTimeout(ocrPanelHideTimer);
+    panel.hidden = false;
+    panel.classList.toggle("is-error", job.finalState === "error" || job.finalState === "partial");
+    panel.classList.toggle("is-done", job.finalState === "done" || job.finalState === "skipped");
+    $("#ocr-job-name").textContent = job.title || "";
+    const pct = ocrJobPercent(job);
+    $("#ocr-job-meta").textContent = (job.ocrDone || 0) + "/" + job.total + " · " + pct + "%";
+    $("#ocr-job-fill").style.width = pct + "%";
+    $("#ocr-job-bar-wrap").setAttribute("aria-valuenow", pct);
+    const eta = job.finalState ? "" : ocrEtaText(job);
+    const queued = preOcrQueue.length;
+    $("#ocr-job-stage").textContent = ocrStatusText(ocrJobState(job), { ...job, percent: pct }) +
+      (eta ? " · " + eta : "") +
+      (queued && job === preOcrActiveJob ? " · " + t("preOcrQueuedBooks", queued) : "");
+    $("#ocr-job-hint").textContent = C.isLargeOcrBook(job.total) && !job.finalState
+      ? t("preOcrLargeHint", job.total) : t("preOcrHint");
+    $("#ocr-job-cancel").hidden = !!job.finalState;
+    $("#ocr-job-background").hidden = !!job.finalState;
+  }
+  function updateOcrUi(job) {
+    renderOcrPanel();
+    updateOcrRowEl(document.querySelector(`[data-ocr-row="${job.bookId}"]`), job);
+    if (detail && detail.book.id === job.bookId)
+      updateOcrRowEl($("#book-detail-card").querySelector("[data-detail-ocr-box]"), job);
+    if (cur && cur.book.id === job.bookId && !job.finalState)
+      setOcrProgress(t("preOcrShelf", ocrJobPercent(job), job.done, job.total));
+  }
+  async function persistOcrState(job, state) {
+    const book = await get("books", job.bookId).catch(() => null);
+    if (!book) { job.bookGone = true; job.cancelled = true; return null; }
+    book.ocr = { state, total: job.total, done: job.done, ocrDone: job.ocrDone,
+      textPages: job.textCount, currentPage: job.currentPage || 0,
+      error: job.error || "", updatedAt: Date.now() };
+    await put("books", book).catch(() => {});
+    if (detail && detail.book.id === job.bookId) detail.book.ocr = book.ocr;
+    job.title = displayTitle(book);
+    return book;
+  }
+  function enqueuePreOcr(book, opts = {}) {
+    if (!book || !book.id) return null;
+    let job = preOcrJobs.get(book.id);
+    if (!job) {
+      const prev = book.ocr || {};
+      job = { bookId: book.id, title: displayTitle(book),
+        total: book.pages || prev.total || 0, state: "queued", phase: "checking",
+        done: prev.done || 0, ocrDone: prev.ocrDone || 0, textCount: prev.textPages || 0,
+        currentPage: 0, currentPct: 0, checkingPage: 0, remaining: [], failed: [],
+        cancelled: false, finalState: "", error: "", runDonePages: 0,
+        runStartedAt: 0, priorityPage: 0, bookGone: false };
+      preOcrJobs.set(book.id, job);
+      preOcrQueue.push(job);
+      persistOcrState(job, "pending").catch(() => {});
+    }
+    if (opts.showPanel) ocrPanelDismissed = false;
+    updateOcrUi(job);
+    processPreOcrQueue();
+    return job;
+  }
+  function cancelPreOcr(bookId) {
+    const job = preOcrJobs.get(bookId);
+    if (!job) return;
+    job.cancelled = true;
+    if (job.state === "queued") {
+      const at = preOcrQueue.indexOf(job);
+      if (at >= 0) preOcrQueue.splice(at, 1);
+      preOcrJobs.delete(bookId);
+      job.finalState = "cancelled";
+      preOcrLastJob = job;
+      persistOcrState(job, "cancelled").then(() => {
+        updateOcrUi(job); renderLibrary().catch(() => {});
+        if (detail && detail.book.id === bookId) refreshBookDetail().catch(() => {});
+      });
+    } else updateOcrUi(job);
+  }
+  async function processPreOcrQueue() {
+    if (preOcrActiveJob) return;
+    const job = preOcrQueue.shift();
+    if (!job) return;
+    preOcrActiveJob = job;
+    job.state = "running";
+    updateOcrUi(job);
+    try { await runPreOcrJob(job); }
+    catch (e) {
+      job.finalState = "error"; job.error = e.message || String(e);
+      await persistOcrState(job, "error").catch(() => {});
+    }
+    preOcrActiveJob = null;
+    preOcrJobs.delete(job.bookId);
+    preOcrLastJob = job;
+    updateOcrUi(job);
+    if (cur && cur.book.id === job.bookId) setOcrProgress("");
+    if (ocrPanelDismissed && !job.bookGone && job.finalState)
+      showToastMsg(ocrStatusText(job.finalState, job));
+    renderLibrary().catch(() => {});
+    if (detail && detail.book.id === job.bookId) refreshBookDetail().catch(() => {});
+    if (!preOcrQueue.length) {
+      clearTimeout(ocrPanelHideTimer);
+      ocrPanelHideTimer = setTimeout(() => {
+        preOcrLastJob = null; renderOcrPanel();
+      }, 6000);
+    }
+    processPreOcrQueue();
+  }
+  async function pageHasText(doc, pageNum, bookId) {
+    try {
+      const page = await doc.getPage(pageNum);
+      const text = C.textItemsToText((await page.getTextContent()).items);
+      const has = C.hasTextLayer(text);
+      if (cur && cur.book.id === bookId) cur.textPages.set(pageNum, has);
+      return has;
+    } catch (_) { return false; }
+  }
+  /* 整本识别完顺手用缓存补 ISBN/出版社，不再单独跑一遍 */
+  async function fillMetaFromOcrCache(bookId) {
+    const book = await get("books", bookId).catch(() => null);
+    if (!book || (book.isbn && book.publisher)) return;
+    const records = (await ocrCachePages(bookId))
+      .filter((r) => r.page <= 8).sort((a, b) => a.page - b.page);
+    if (!records.length) return;
+    const parsed = C.extractBookMetaOcr(records.map((r) => r.text || "").join("\n"));
+    let changed = false;
+    if (!book.isbn && parsed.isbn) { book.isbn = parsed.isbn; changed = true; }
+    if (!book.publisher && parsed.publisher) { book.publisher = parsed.publisher; changed = true; }
+    if (changed) await put("books", book).catch(() => {});
+  }
+  async function runPreOcrJob(job) {
+    const book = await get("books", job.bookId).catch(() => null);
+    const fileRec = await get("files", job.bookId).catch(() => null);
+    if (!book || !fileRec) throw new Error(t("pdfMissing"));
+    job.title = displayTitle(book);
+    const lib = await pdfjs();
+    const doc = await lib.getDocument({ data: await fileRec.blob.arrayBuffer() }).promise;
+    try {
+      job.total = doc.numPages;
+      const cached = new Set((await ocrCachePages(job.bookId)).map((r) => r.page));
+      job.ocrDone = Math.min(job.total, cached.size);
+      /* 续跑基线：已处理页数不倒退；缓存对不上（备份恢复清过）则以缓存为准 */
+      const prev = book.ocr || {};
+      job.done = (prev.ocrDone || 0) > job.ocrDone
+        ? job.ocrDone : Math.max(job.ocrDone, Math.min(job.total, prev.done || 0));
+      job.phase = "checking";
+      updateOcrUi(job);
+      /* 抽样判定文字版：绝大多数页有文字层就整本跳过，不逐页查大书 */
+      const sample = C.ocrSamplePages(job.total);
+      let sampleText = 0;
+      for (let i = 0; i < sample.length; i++) {
+        if (job.cancelled) break;
+        job.checkingPage = sample[i];
+        if (await pageHasText(doc, sample[i], job.bookId)) sampleText++;
+        if (i % 4 === 3) { updateOcrUi(job); await sleep0(); }
+      }
+      if (!job.cancelled &&
+          C.ocrSampleDecision(job.total, sampleText, sample.length) === "skip") {
+        job.textCount = job.total - job.ocrDone;
+        job.done = job.total;
+        job.finalState = "skipped";
+        await persistOcrState(job, "skipped");
+        return;
+      }
+      /* 逐页查文字层，只把未缓存的扫描页排进识别队列 */
+      const textPages = [];
+      for (let p = 1; p <= job.total; p++) {
+        if (job.cancelled) break;
+        job.checkingPage = p;
+        if (cached.has(p)) continue;
+        if (await pageHasText(doc, p, job.bookId)) textPages.push(p);
+        job.textCount = textPages.length;
+        job.done = Math.max(job.done, job.ocrDone + job.textCount);
+        if (p % 8 === 0) { updateOcrUi(job); await sleep0(); }
+        if (p % 50 === 0) await persistOcrState(job, "running");
+      }
+      const plan = C.ocrBookPlan(job.total, [...cached], textPages);
+      job.textCount = plan.textCount;
+      job.ocrDone = plan.ocrDone;
+      job.done = Math.max(job.done, plan.done);
+      job.remaining = job.priorityPage
+        ? C.prioritizeOcrPage(plan.missing, job.priorityPage) : [...plan.missing];
+      if (job.cancelled) {
+        job.finalState = "cancelled";
+        await persistOcrState(job, "cancelled");
+        return;
+      }
+      if (!job.remaining.length) {
+        job.done = job.total;
+        job.finalState = plan.scannedTotal ? "done" : "skipped";
+        await persistOcrState(job, job.finalState);
+        if (job.finalState === "done") await fillMetaFromOcrCache(job.bookId);
+        return;
+      }
+      await persistOcrState(job, "running");
+      job.runStartedAt = Date.now();
+      while (job.remaining.length) {
+        if (job.cancelled) break;
+        const pageNum = job.remaining.shift();
+        job.currentPage = pageNum;
+        job.currentPct = 0;
+        job.phase = "running";
+        updateOcrUi(job);
+        try {
+          const record = await runOcrPage(doc, job.bookId, pageNum, (m) => {
+            if (m.status === "recognizing text") {
+              job.phase = "running";
+              job.currentPct = Math.round((m.progress || 0) * 100);
+            } else if (m.progress != null) {
+              job.phase = "preparing";
+              job.currentPct = Math.round(m.progress * 100);
+            }
+            updateOcrUi(job);
+          });
+          job.ocrDone++;
+          job.runDonePages++;
+          job.done = Math.min(job.total, job.ocrDone + job.textCount);
+          job.currentPct = 0;
+          const wrap = document.querySelector(
+            `#pdf-stage .page-wrap[data-page="${pageNum}"]`);
+          if (wrap && cur && cur.book.id === job.bookId) {
+            renderOcrLayer(wrap, record);
+            if (pageNum === cur.page) updateScanHint();
+          }
+          await persistOcrState(job, "running");
+        } catch (e) {
+          job.failed.push(pageNum);
+          if (e.message === t("ocrLoadFailed")) throw e; /* 引擎起不来，整本停下报错 */
+        }
+        updateOcrUi(job);
+        await sleep0(); /* 页间让出主线程，串行不卡页面 */
+      }
+      job.currentPage = 0;
+      if (job.cancelled) job.finalState = "cancelled";
+      else if (job.failed.length) {
+        job.finalState = "partial";
+        job.error = job.failed.length + "";
+      } else {
+        job.done = job.total;
+        job.finalState = "done";
+      }
+      await persistOcrState(job, job.finalState);
+      if (job.finalState === "done") await fillMetaFromOcrCache(job.bookId);
+    } finally {
+      await doc.destroy().catch(() => {});
+      if (job.bookGone) await deleteOcrCache(job.bookId).catch(() => {});
+    }
   }
 
   /* ---------- CDN 库懒加载 ---------- */
@@ -917,6 +1325,7 @@ const LB = typeof document !== "undefined" ? (() => {
       return;
     }
     const failed = [];
+    const imported = [];
     for (let index = 0; index < list.length; index++) {
       const file = list[index];
       try {
@@ -958,10 +1367,12 @@ const LB = typeof document !== "undefined" ? (() => {
           try {
             await put("files", { id, blob: new Blob([buf], { type: "application/pdf" }) });
             report(index, "saving", 0.6, t("importStageSaving"));
-            await put("books", { id, title: C.pickTitle(metaTitle, file.name), fileName: file.name,
+            const newBook = { id, title: C.pickTitle(metaTitle, file.name), fileName: file.name,
               pages: doc.numPages, size: file.size, cover,
               isbn: extracted.isbn, publisher: extracted.publisher, metaExtractTried: true,
-              addedAt: Date.now(), lastReadAt: 0, progressPage: 1 });
+              addedAt: Date.now(), lastReadAt: 0, progressPage: 1 };
+            await put("books", newBook);
+            imported.push(newBook);
           } catch (e) {
             await del("files", id).catch(() => {}); /* 书目没写成不留孤儿文件 */
             throw e;
@@ -986,12 +1397,17 @@ const LB = typeof document !== "undefined" ? (() => {
     }
     const btn = $("#import-btn");
     if (btn) btn.disabled = false;
-    renderLibrary();
+    await renderLibrary();
+    /* 导入完立刻排队整本提前 OCR：扫描版后台串行识别，有文字层自动跳过，
+       不阻塞进书架/阅读，用的时候直接读缓存 */
+    imported.forEach((book, i) => enqueuePreOcr(book, { showPanel: i === 0 }));
   }
 
   const shelf = { query: "", sort: localStorage.getItem("livebook-shelf-sort") || "recent" };
   async function renderLibrary() {
     const all = await getAll("books");
+    const ocrCounts = new Map(await Promise.all(all.map(async (b) =>
+      [b.id, await ocrCacheCount(b.id)])));
     const books = C.sortBooks(all, shelf.sort, shelf.query, displayTitle);
     $("#book-empty").hidden = all.length > 0;
     $("#book-empty").textContent = t("bookEmpty"); /* 加载失败文案不污染空状态 */
@@ -1023,6 +1439,7 @@ const LB = typeof document !== "undefined" ? (() => {
             <span style="width:${p.started ? p.pct : 0}%"></span>
           </span>
         </button>
+        ${ocrRowHtml(b, ocrCounts.get(b.id) || 0)}
       </article>`;
     }).join("");
     $("#book-grid").querySelectorAll("[data-open-book]").forEach((btn) =>
@@ -1082,7 +1499,7 @@ const LB = typeof document !== "undefined" ? (() => {
         <span class="detail-meta-actions">
           <button type="button" class="detail-edit-toggle" data-detail-edit>${ic("pencil")} ${t("editMeta")}</button>
           ${(!info.isbn || !info.publisher) ? `<button type="button" class="detail-ocr-btn" data-detail-ocr
-            ${detail.ocrRunning || extracting ? "disabled" : ""}>${ic("scan")} ${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>` : ""}
+            ${detail.ocrRunning || extracting || preOcrJobs.has(book.id) ? "disabled" : ""}>${ic("scan")} ${detail.ocrRunning ? t("metaOcrRunning") : t("metaOcrBtn")}</button>` : ""}
         </span>
         ${(!info.isbn || !info.publisher) ? `<p class="detail-ocr-hint">${t("metaOcrHint")}</p>` : ""}
         <form class="detail-edit" data-detail-edit-form hidden>
@@ -1095,6 +1512,13 @@ const LB = typeof document !== "undefined" ? (() => {
             <button type="button" class="ghost-btn" data-detail-edit-cancel>${t("cancel")}</button>
           </span>
         </form>
+      </div>
+      <div class="detail-ocr-box" data-detail-ocr-box>
+        <div class="detail-ocr-head">${ic("scan")} <strong>${t("preOcrTitle")}</strong></div>
+        ${ocrRowHtml(book, detail.ocrCached || 0).replace('class="book-ocr-row"', 'class="book-ocr-row detail-ocr-row"').replace(' hidden>', '>')}
+        ${(C.ocrDisplayState(book.ocr, detail.ocrCached || 0, book.pages, preOcrJobs.has(book.id)) !== "done" &&
+           C.ocrDisplayState(book.ocr, detail.ocrCached || 0, book.pages, preOcrJobs.has(book.id)) !== "skipped")
+          ? `<p class="detail-ocr-hint">${C.isLargeOcrBook(book.pages) ? t("preOcrLargeHint", book.pages) : t("preOcrHint")}</p>` : ""}
       </div>
       <div class="detail-actions">
         <a class="primary-btn detail-read" href="#/book/${book.id}" data-detail-read>
@@ -1120,10 +1544,12 @@ const LB = typeof document !== "undefined" ? (() => {
   async function refreshBookDetail() {
     if (!detail) return;
     const seq = detail.seq;
-    const [annotations, noteRec] = await Promise.all([
+    const [annotations, noteRec, ocrCached] = await Promise.all([
       annotationsOf(detail.book.id).catch(() => []),
       get("notes", detail.book.id).catch(() => null),
+      ocrCacheCount(detail.book.id),
     ]);
+    detail.ocrCached = ocrCached;
     if (!detail || detail.seq !== seq) return;
     detail.info = C.bookDetailInfo(detail.book, annotations, noteRec ? noteRec.text : "");
     detail.noteUpdatedAt = noteRec ? noteRec.updatedAt : 0;
@@ -1194,7 +1620,7 @@ const LB = typeof document !== "undefined" ? (() => {
         setDetailStatus(t("metaOcrPage", p, total));
         const page = await doc.getPage(p);
         const text = C.textItemsToText((await page.getTextContent()).items);
-        if (text.replace(/\s/g, "").length >= 20) {
+        if (C.hasTextLayer(text)) {
           texts.push(text); merge(); continue; /* 有文字层，OCR 同一页不会更好 */
         }
         /* 与阅读划线/提取/书内搜索共用 OCR 缓存：识别过的页直接用 */
@@ -1242,7 +1668,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const book = await get("books", id);
     if (!book) return;
     detail = { book, trigger: trigger || null, seq: Date.now() + Math.random(),
-      extracting: false, ocrRunning: false, statusMsg: "", info: null, noteUpdatedAt: 0 };
+      extracting: false, ocrRunning: false, statusMsg: "", info: null, noteUpdatedAt: 0, ocrCached: 0 };
     const overlay = $("#book-detail");
     overlay.hidden = false;
     document.body.classList.add("detail-open");
@@ -1291,6 +1717,7 @@ const LB = typeof document !== "undefined" ? (() => {
     card.querySelector("[data-detail-delete]").addEventListener("click", async () => {
       const book = detail.book;
       if (!(await askConfirm(t("deleteBookConfirm", displayTitle(book)), { danger: true, confirmText: t("delete") }))) return;
+      cancelPreOcr(book.id);
       await del("books", book.id); await del("files", book.id); await del("notes", book.id);
       for (const a of await annotationsOf(book.id)) await del("annotations", a.id);
       await deleteOcrCache(book.id);
@@ -1299,6 +1726,11 @@ const LB = typeof document !== "undefined" ? (() => {
     });
     const ocrBtn = card.querySelector("[data-detail-ocr]");
     if (ocrBtn) ocrBtn.addEventListener("click", () => runMetaOcr());
+    const preOcrBtn = card.querySelector("[data-detail-ocr-box] [data-ocr-action]");
+    if (preOcrBtn) preOcrBtn.addEventListener("click", () => {
+      if (preOcrBtn.dataset.ocrAction === "cancel") cancelPreOcr(detail.book.id);
+      else enqueuePreOcr(detail.book, { showPanel: true });
+    });
     const form = card.querySelector("[data-detail-edit-form]");
     card.querySelector("[data-detail-edit]").addEventListener("click", () => {
       form.hidden = false;
@@ -2158,7 +2590,18 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   /* 单页 OCR 并缓存：渲染成图 -> Tesseract 词框 -> 存 IndexedDB。
      已缓存直接返回；有文字层的页调用方先判断，不进这里。 */
+  let ocrLock = Promise.resolve();
   async function runOcrPage(doc, bookId, pageNum, onProgress) {
+    const cached = await getOcrCache(bookId, pageNum);
+    if (cached) return cached;
+    /* 全站 OCR 串行锁：整本提前 OCR 与划线/提取/搜索/ISBN 共用一个 worker，
+       按页排队互不抢，进度回调不串话 */
+    const run = () => runOcrPageLocked(doc, bookId, pageNum, onProgress);
+    const result = ocrLock.then(run, run);
+    ocrLock = result.catch(() => {});
+    return result;
+  }
+  async function runOcrPageLocked(doc, bookId, pageNum, onProgress) {
     const cached = await getOcrCache(bookId, pageNum);
     if (cached) return cached;
     const page = await doc.getPage(pageNum);
@@ -2231,6 +2674,13 @@ const LB = typeof document !== "undefined" ? (() => {
   }
   function scheduleOcrAround() {
     if (!cur) return;
+    const preJob = preOcrJobs.get(cur.book.id);
+    if (preJob) { /* 整本提前 OCR 在跑：当前页提到队首，不再另起懒队列 */
+      preJob.priorityPage = cur.page;
+      if (preJob.remaining && preJob.remaining.length)
+        preJob.remaining = C.prioritizeOcrPage(preJob.remaining, cur.page);
+      return;
+    }
     clearTimeout(ocrScheduleTimer);
     ocrScheduleTimer = setTimeout(async () => {
       if (!cur || document.hidden) return;
@@ -2258,7 +2708,7 @@ const LB = typeof document !== "undefined" ? (() => {
         try {
           const page = await job.doc.getPage(job.page);
           const text = C.textItemsToText((await page.getTextContent()).items);
-          if (text.replace(/\s/g, "").length >= 20) {
+          if (C.hasTextLayer(text)) {
             cur.textPages.set(job.page, true);
             continue; /* 有文字层不跑 OCR */
           }
@@ -2295,7 +2745,7 @@ const LB = typeof document !== "undefined" ? (() => {
     try {
       const page = await cur.doc.getPage(cur.page);
       const text = C.textItemsToText((await page.getTextContent()).items);
-      if (text.replace(/\s/g, "").length >= 20) {
+      if (C.hasTextLayer(text)) {
         out.value = text;
         status.textContent = t("extractDone", cur.page);
         return;
@@ -2505,6 +2955,25 @@ const LB = typeof document !== "undefined" ? (() => {
     if (importBtn) importBtn.addEventListener("click", () => input.click());
     const importClose = $("#import-progress-close");
     if (importClose) importClose.addEventListener("click", () => hideImportProgress(0));
+    const ocrPanelClose = () => { ocrPanelDismissed = true; renderOcrPanel(); };
+    const ocrJobClose = $("#ocr-job-close");
+    if (ocrJobClose) ocrJobClose.addEventListener("click", ocrPanelClose);
+    const ocrJobBg = $("#ocr-job-background");
+    if (ocrJobBg) ocrJobBg.addEventListener("click", ocrPanelClose);
+    const ocrJobCancel = $("#ocr-job-cancel");
+    if (ocrJobCancel) ocrJobCancel.addEventListener("click", () => {
+      const job = preOcrActiveJob || preOcrQueue[0];
+      if (job) cancelPreOcr(job.bookId);
+    });
+    const bookGrid = $("#book-grid");
+    if (bookGrid) bookGrid.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-ocr-action]");
+      if (!btn) return;
+      const bookId = btn.dataset.ocrBook;
+      if (btn.dataset.ocrAction === "cancel") { cancelPreOcr(bookId); return; }
+      const book = await get("books", bookId).catch(() => null);
+      if (book) enqueuePreOcr(book, { showPanel: true });
+    });
     const shelfSearch = $("#shelf-search"), shelfSort = $("#shelf-sort");
     if (shelfSort) shelfSort.value = shelf.sort;
     if (shelfSearch) shelfSearch.addEventListener("input", () => { shelf.query = shelfSearch.value; renderLibrary(); });
@@ -3016,6 +3485,7 @@ const LB = typeof document !== "undefined" ? (() => {
       document.title = t("navLibrary") + " · LiveBook";
       renderLibrary().catch(() => {});
     }
+    renderOcrPanel();
     if (detail && !$("#book-detail").hidden) refreshBookDetail().catch(() => {});
     if (!$("#book-reader").hidden && cur) {
       renderSlideSelection();
