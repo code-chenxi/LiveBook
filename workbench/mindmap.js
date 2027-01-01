@@ -724,7 +724,7 @@ if (typeof document !== "undefined") (() => {
     $("#lab-editor").hidden = true;
     $("#mindmaps").hidden = viewName !== "list";
     $("#map-editor").hidden = viewName !== "editor";
-    document.querySelectorAll(".topnav a").forEach((a) => {
+    document.querySelectorAll(".topnav a, .tabbar a").forEach((a) => {
       const on = a.dataset.nav === "mindmap";
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");

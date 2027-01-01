@@ -801,7 +801,7 @@ if (typeof document !== "undefined") (() => {
       $("#" + id).hidden = true;
     $("#labs").hidden = viewName !== "list";
     $("#lab-editor").hidden = viewName !== "editor";
-    document.querySelectorAll(".topnav a").forEach((a) => {
+    document.querySelectorAll(".topnav a, .tabbar a").forEach((a) => {
       const on = a.dataset.nav === "lab";
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");

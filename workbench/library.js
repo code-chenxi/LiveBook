@@ -636,7 +636,7 @@ const LB = typeof document !== "undefined" ? (() => {
     if (noMatch) noMatch.hidden = !(all.length && !books.length);
     const importCard = `
       <button type="button" id="import-card" class="import-card">
-        <span class="import-plus" aria-hidden="true">＋</span><span>${t("importPdf")}</span>
+        <span class="import-plus" aria-hidden="true">📥</span><span>${t("importPdf")}</span>
         <span class="import-hint">${t("importHint")}</span>
       </button>`;
     /* 书卡保持干净：封面 + 书名 + 进度细条，信息与操作全进阅读卡 */
@@ -705,14 +705,14 @@ const LB = typeof document !== "undefined" ? (() => {
       </div>
       <div class="detail-meta-wrap">
         <dl class="detail-meta">
-          ${row(t("detailPages"), info.pages + " " + t("pages"))}
-          ${row(t("detailSize"), fmtSize(info.size))}
-          ${row(t("detailAdded"), fmtDateTime(info.addedAt))}
-          ${row(t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
-          ${row(t("detailIsbn"), metaValue(info.isbn))}
-          ${row(t("detailPublisher"), metaValue(info.publisher))}
-          ${row(t("annotations"), annoText)}
-          ${row(t("notes"), noteText)}
+          ${row("📄 " + t("detailPages"), info.pages + " " + t("pages"))}
+          ${row("💾 " + t("detailSize"), fmtSize(info.size))}
+          ${row("🗓️ " + t("detailAdded"), fmtDateTime(info.addedAt))}
+          ${row("🕐 " + t("lastRead"), info.lastReadAt ? fmtDateTime(info.lastReadAt) : t("unread"))}
+          ${row("🔢 " + t("detailIsbn"), metaValue(info.isbn))}
+          ${row("🏢 " + t("detailPublisher"), metaValue(info.publisher))}
+          ${row("🖍️ " + t("annotations"), annoText)}
+          ${row("📝 " + t("notes"), noteText)}
         </dl>
         <span class="detail-meta-actions">
           <button type="button" class="detail-edit-toggle" data-detail-edit>${t("editMeta")}</button>
@@ -733,10 +733,10 @@ const LB = typeof document !== "undefined" ? (() => {
       </div>
       <div class="detail-actions">
         <a class="primary-btn detail-read" href="#/book/${book.id}" data-detail-read>
-          ${info.started ? t("continueReading") : t("startReading")}</a>
-        <button type="button" class="ghost-btn" data-detail-export>${t("exportAnnotatedPdf")}</button>
-        <button type="button" class="ghost-btn" data-detail-rename>${t("rename")}</button>
-        <button type="button" class="ghost-btn detail-delete" data-detail-delete>${t("delete")}</button>
+          📖 ${info.started ? t("continueReading") : t("startReading")}</a>
+        <button type="button" class="ghost-btn" data-detail-export>📤 ${t("exportAnnotatedPdf")}</button>
+        <button type="button" class="ghost-btn" data-detail-rename>✏️ ${t("rename")}</button>
+        <button type="button" class="ghost-btn detail-delete" data-detail-delete>🗑️ ${t("delete")}</button>
         <p class="detail-status" data-detail-status aria-live="polite">${esc(detail.statusMsg || "")}</p>
       </div>`;
     bindBookDetail();
@@ -2044,7 +2044,7 @@ const LB = typeof document !== "undefined" ? (() => {
     const dataPage = $("#data"); if (dataPage) dataPage.hidden = true;
     document.body.classList.toggle("reading", view === "book");
     if (view !== "library") closeBookDetail(false);
-    document.querySelectorAll(".topnav a").forEach((a) => {
+    document.querySelectorAll(".topnav a, .tabbar a").forEach((a) => {
       const on = a.dataset.nav === "library" && (view === "library" || view === "book");
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
