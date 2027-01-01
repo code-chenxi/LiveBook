@@ -620,6 +620,11 @@ async function renderGlobalResults() {
   const panel = $("#global-results");
   if (!q) { closeGlobalResults(); return; }
   const seq = ++searchSeq;
+  /* 先把下拉面板亮出来：数据源慢时也有可见反馈，不像没反应 */
+  const ic0 = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
+  panel.innerHTML = `<div class="global-empty" role="status"><span class="global-empty-ic">${ic0("search")}</span><span>${esc(t("loading"))}</span></div>`;
+  panel.hidden = false;
+  $("#search").setAttribute("aria-expanded", "true");
   const groups = DocCore.globalSearchGroups(q, await globalSources());
   if (seq !== searchSeq || $("#search").value.trim() !== q) return; /* 慢结果不覆盖新输入 */
   const ic = (n) => (window.LiveBookIcons ? window.LiveBookIcons.icon(n) : "");
@@ -635,7 +640,7 @@ async function renderGlobalResults() {
         </a>`;
       }).join("")}
     </div>`).join("")
-    : `<p class="global-empty">${esc(t("searchNoResults", q))}</p>`;
+    : `<div class="global-empty" role="status"><span class="global-empty-ic">${ic("search")}</span><span>${esc(t("searchNoResults", q))}</span></div>`;
   panel.hidden = false;
   $("#search").setAttribute("aria-expanded", "true");
   globalIndex = -1;
